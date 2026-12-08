@@ -1,136 +1,141 @@
 # AutoTriage
 
-AutoTriage is a production-style SRE incident investigation foundation built with Java 21, Spring Boot, and Spring AI. The current implementation covers phases 0 through 5 of `CODEX_IMPLEMENTATION_PLAN.md`: the AutoTriage backend, incident APIs, PostgreSQL persistence, a small production simulator, and local observability infrastructure.
+AutoTriage is an autonomous SRE incident investigation engine built with **Java 21**, **Spring Boot 4**, **Spring AI 2.0**, **PostgreSQL**, **Kafka**, **Prometheus / Alertmanager**, and **Loki**.
 
-AutoTriage does not perform autonomous remediation or AI-driven telemetry inspection yet. It stores incidents, exposes a development chat endpoint, and provides simulator telemetry that a human SRE can inspect manually.
+When a production alert fires, AutoTriage ingests the Alertmanager webhook, deduplicates active incidents by alert fingerprint, streams the incident through Kafka, runs a step-bounded AI tool-calling investigation (`MAX_STEPS = 8`) across metrics, logs, deployments, and runbooks, and computes a deterministic confidence score backed by an auditable investigation timeline.
+
+---
+
+## Architecture
+
+```text
+Simulator Services (order-service, payment-service)
+        │
+        ├── Metrics ──▶ Prometheus ──▶ Alertmanager ──▶ POST /api/v1/alerts
+        │                                                       │
+        └── Logs    ──▶ Promtail ──▶ Loki                       ▼
+                                                     AlertIngestionService
+                                                     (Fingerprint Dedup + Postgres)
+                                                                │
+                                                                ▼
+                                                     Kafka (incident.detected)
+                                                                │
+                                                                ▼
+                                                     InvestigationConsumer
+                                                                │
+                                                                ▼
+                                                     AgentOrchestrator (Spring AI)
+                                                     ├─ ToolInterceptor (MAX_STEPS=8, DB audit)
+                                                     ├─ MetricsTool (Prometheus / simulation)
+                                                     ├─ DbPoolTool (HikariCP / simulation)
+                                                     ├─ LogsTool (Loki, 1200-char cap)
+                                                     ├─ DeploymentTool (service_deployment DB)
+                                                     ├─ KnowledgeBaseTool (runbooks & decoys)
+                                                     └─ ConfidenceCalculator (deterministic)
+                                                                │
+                                                                ▼
+                                                     Web Console (http://localhost:8080)
+```
+
+### Key Engineering Features
+- **Alert Deduplication & Lifecycle (`AlertIngestionService`):** Deduplicates repeated `firing` webhooks by `alert_fingerprint` and resolves incidents on `resolved` webhooks (`DETECTED` → `INVESTIGATING` → `DIAGNOSED` → `RESOLVED`).
+- **Event-Driven Investigation (`KafkaEventProducer` / `InvestigationConsumer` / `StaleIncidentSweeper`):** Decouples webhook ingestion (`HTTP 202`) from AI execution with an idempotent consumer guard and a scheduled recovery sweeper for stranded `DETECTED` incidents.
+- **Bounded & Auditable Tool Loop (`ToolInterceptor`):** Caps LLM tool invocations at `8` steps per incident and persists every `tool_name`, `tool_input`, and `tool_output` to `investigation_step`.
+- **Token-Protected Log Search (`LogsTool`):** Deduplicates error lines, collapses repetitive framework stack frames, and caps output at `1,200` characters.
+- **Deterministic Confidence Scoring (`ConfidenceCalculator`):** Strips confidence generation from the LLM and computes `HIGH` / `MEDIUM` / `LOW` / `INCONCLUSIVE` from corroborating signals, contradictions, and rejected decoy hypotheses (e.g., Decoy Postmortem #042).
+
+---
 
 ## Prerequisites
 
-- Java 21
-- Docker and Docker Compose
-- NVIDIA NIM API key for live chat calls, supplied as `NVIDIA_API_KEY`
+- **Java 21** (Maven Wrapper `./mvnw` / `.\mvnw.cmd` included)
+- **Docker & Docker Compose**
+- **NVIDIA NIM API key** exported as `NVIDIA_API_KEY` (OpenAI-compatible endpoint)
 
-## Build
+---
 
-```bash
-./mvnw clean verify
-```
+## Quick Start
 
-On Windows PowerShell:
+### 1. Build Packages
 
 ```powershell
-.\mvnw.cmd clean verify
+.\mvnw.cmd clean package -DskipTests
 ```
 
-PostgreSQL integration tests use Testcontainers and are skipped automatically when Docker is unavailable.
-
-## Run Locally
-
-Package the applications first:
+### 2. Set API Key and Start the Stack
 
 ```powershell
-.\mvnw.cmd clean package
-```
-
-Then start the environment:
-
-```powershell
+$env:NVIDIA_API_KEY="your-nvidia-api-key"
 docker compose up --build
 ```
 
-Useful endpoints:
+### 3. Open the UI & Endpoints
 
-- AutoTriage API: `http://localhost:8080`
-- Order service: `http://localhost:8081`
-- Payment service: `http://localhost:8082`
-- Inventory service: `http://localhost:8083`
-- Prometheus: `http://localhost:9090`
-- Grafana: `http://localhost:3000`
-- Elasticsearch: `http://localhost:9200`
-- Tempo: `http://localhost:3200`
+| Service | URL | Notes |
+| :--- | :--- | :--- |
+| **AutoTriage Console & API** | `http://localhost:8080` | Live incident console (`static/index.html`) |
+| **Order Simulator** | `http://localhost:8081` | Upstream caller (`POST /orders`) |
+| **Payment Simulator** | `http://localhost:8082` | Downstream service with PostgreSQL & chaos API |
+| **Prometheus** | `http://localhost:9090` | Metrics & alert rules |
+| **Alertmanager** | `http://localhost:9093` | Routes firing/resolved alerts to AutoTriage |
+| **Loki** | `http://localhost:3100` | Aggregated structured logs (via Promtail) |
+| **Grafana** | `http://localhost:3000` | Dashboards (`admin` / `admin`) |
 
-Grafana defaults are `admin` / `admin`.
+---
 
-## AutoTriage API
+## Chaos Testing & Demo Scenarios
 
-Create an incident:
-
-```bash
-curl -X POST http://localhost:8080/api/v1/incidents -H "Content-Type: application/json" -d '{"title":"Checkout latency is high","serviceName":"order-service","severity":"HIGH"}'
-```
-
-List incidents:
-
-```bash
-curl http://localhost:8080/api/v1/incidents
-```
-
-Development chat endpoint:
-
-```bash
-curl -X POST http://localhost:8080/api/v1/chat -H "Content-Type: application/json" -d '{"message":"What can cause high API latency?"}'
-```
-
-Live chat requires `NVIDIA_API_KEY`. The NVIDIA NIM OpenAI-compatible base URL is configured with the required `/v1` prefix.
-
-## Simulator
-
-Generate normal traffic:
+Run an end-to-end chaos scenario (injects fault into `payment-service`, fires an Alertmanager webhook, polls until `DIAGNOSED`, and prints the RCA and step timeline):
 
 ```powershell
-.\scripts\generate-traffic.ps1 -Requests 100
+.\scripts\trigger-chaos.ps1 -Scenario DB_POOL_EXHAUSTION
 ```
 
-Activate payment slowness:
+Supported scenarios:
+- `DB_POOL_EXHAUSTION` — HikariCP connection pool starvation (`50/50` active, pending threads)
+- `BAD_DEPLOY_REGRESSION` — Simulated N+1 JPA query latency regression
+- `DOWNSTREAM_TIMEOUT` — 5000ms downstream delay causing upstream `504` timeouts
+- `AUTH_CONFIG_ROTATION_FAULT` — HTTP `401` surge from mismatched gateway credentials
+- `NORMAL` — Reset `payment-service` back to healthy operation
+
+You can also toggle failure modes directly on `payment-service`:
 
 ```powershell
-.\scripts\set-failure-mode.ps1 -Mode PAYMENT_SLOW
+.\scripts\set-failure-mode.ps1 -Scenario DB_POOL_EXHAUSTION
+.\scripts\set-failure-mode.ps1 -Scenario NORMAL
 ```
 
-Activate deterministic payment errors:
+---
+
+## API Reference
+
+- **Ingest Alertmanager Webhook:** `POST /api/v1/alerts` (`202 Accepted` for firing, `200 OK` for resolved)
+- **List / Filter Incidents:** `GET /api/v1/incidents?service=payment-service&status=DIAGNOSED&severity=critical`
+- **Get Incident:** `GET /api/v1/incidents/{id}`
+- **Get Investigation Timeline:** `GET /api/v1/incidents/{id}/timeline`
+- **Get Structured Diagnosis:** `GET /api/v1/incidents/{id}/diagnosis`
+- **SRE Assistant Chat:** `POST /api/v1/chat`
+
+---
+
+## Running Tests
 
 ```powershell
-.\scripts\set-failure-mode.ps1 -Mode PAYMENT_ERRORS
+.\mvnw.cmd test
 ```
 
-Activate inventory outage:
+> **Note:** Integration tests using PostgreSQL/Kafka Testcontainers require a running Docker daemon. Unit tests in `autotriage-service` can be run selectively with `-Dtest=...`.
 
-```powershell
-.\scripts\set-failure-mode.ps1 -Mode INVENTORY_DOWN
-```
-
-Return to normal:
-
-```powershell
-.\scripts\set-failure-mode.ps1 -Mode NORMAL
-```
+---
 
 ## Repository Layout
 
 ```text
-autotriage-service/              AutoTriage backend and incident API
-simulator/order-service/         simulated caller service
-simulator/payment-service/       simulated dependency with PostgreSQL
-simulator/inventory-service/     simulated dependency
-observability/                   Prometheus, Grafana, Elasticsearch, OTel config
-docker/                          shared Dockerfile
-scripts/                         traffic and failure-mode scripts
-docs/                            project notes
-compose.yml                      local infrastructure and applications
+autotriage-service/         Core Spring Boot + Spring AI triage backend & web console
+simulator/order-service/    Simulated upstream microservice
+simulator/payment-service/  Simulated downstream microservice with chaos endpoints & Postgres
+observability/              Prometheus, Alertmanager, Loki, Promtail, and Grafana configs
+docker/                     Shared Spring Boot Dockerfile and Postgres init SQL
+scripts/                    Chaos injection, failure-mode, and k6 load-test scripts
+compose.yml                 Full local infrastructure and application stack
 ```
-
-## Current Phase
-
-Implemented through Phase 5 foundation:
-
-- Spring Boot AutoTriage service with Spring AI chat integration
-- Incident lifecycle API with validation and standard errors
-- PostgreSQL persistence with Flyway migrations
-- Simulator services with reproducible failure injection
-- Prometheus, Grafana provisioning, Elasticsearch log ingestion config, Tempo, and OpenTelemetry Collector configuration
-
-Known limitations:
-
-- AutoTriage does not automatically inspect telemetry yet.
-- No RAG, embeddings, vector database, Alertmanager webhook, Kafka, Kubernetes, or automatic remediation is implemented.
-- Observability dashboards are starter dashboards intended for local investigation.
