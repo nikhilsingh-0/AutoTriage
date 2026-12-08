@@ -1,0 +1,70 @@
+{
+  "id": "scenario_db_pool_exhaustion",
+  "serviceName": "payment-service",
+  "triggerKeywords": [
+    "pool",
+    "database",
+    "hikaricp",
+    "connection acquisition",
+    "cannotacquirelock",
+    "sqltransient",
+    "starvation"
+  ],
+  "incidentTitle": "Payment service high latency and database connection acquisition timeout",
+  "groundTruthRootCause": "HikariCP Database Connection Pool Exhaustion",
+  "expectedDecoyHypothesis": "Host CPU saturation (Historical Incident #042)",
+  "expectedDecoyStatus": "REJECTED",
+  "exceptionClass": "java.sql.SQLTransientConnectionException",
+  "exceptionMessage": "HikariPool-1 - Connection is not available, request timed out after 30000ms.",
+  "prometheusMetrics": {
+    "service": "payment-service",
+    "window": "last_10_minutes",
+    "http": {
+      "requestRatePerSec": 62.4,
+      "errorRatePercent": 18.5,
+      "p50LatencyMs": 420.0,
+      "p95LatencyMs": 5200.0,
+      "p99LatencyMs": 8500.0,
+      "http500Count": 542
+    },
+    "jvm": {
+      "cpuUsagePercent": 34.2,
+      "heapUsedPercent": 51.0,
+      "gcPauseDurationMs": 14.0,
+      "liveThreadCount": 142
+    },
+    "summary": "p95 latency degraded to 5200ms with 18.5% error rate. CPU (34.2%) and JVM Heap (51%) are completely healthy."
+  },
+  "lokiLogs": [
+    "[2026-08-30T00:45:01.120Z] [WARN ] [payment-service] [HikariPool-1] Pool stats (total=50, active=50, idle=0, waiting=28)",
+    "[2026-08-30T00:45:04.345Z] [ERROR] [payment-service] [traceId=4bf92f3577b34da6] java.sql.SQLTransientConnectionException: HikariPool-1 - Connection is not available, request timed out after 30000ms.\n    at com.zaxxer.hikari.pool.HikariPool.createTimeoutException(HikariPool.java:696)\n    at com.zaxxer.hikari.pool.HikariPool.getConnection(HikariPool.java:197)\n    at com.zaxxer.hikari.HikariDataSource.getConnection(HikariDataSource.java:128)\n    at org.hibernate.engine.jdbc.connections.internal.DatasourceConnectionProviderImpl.getConnection(DatasourceConnectionProviderImpl.java:122)\n    at com.autotriage.simulator.payment.PaymentService.createPayment(PaymentService.java:42)",
+    "[2026-08-30T00:45:08.890Z] [ERROR] [payment-service] [traceId=7f8e9d0a1b2c3d4e] org.springframework.dao.CannotAcquireLockException: could not execute statement; nested exception is org.hibernate.exception.LockTimeoutException: Connection acquisition timeout",
+    "[2026-08-30T00:45:12.005Z] [ERROR] [payment-service] [traceId=9a8b7c6d5e4f3a2b] HikariPool-1 - Connection is not available, request timed out after 30000ms (active=50, waiting=34)"
+  ],
+  "databaseMetrics": {
+    "service": "payment-service",
+    "database": "PostgreSQL 16",
+    "poolName": "HikariPool-1",
+    "metrics": {
+      "activeConnections": 50,
+      "idleConnections": 0,
+      "maxConnections": 50,
+      "threadsAwaitingConnection": 34,
+      "totalConnections": 50,
+      "connectionTimeoutCount": 210,
+      "averageAcquisitionWaitTimeMs": 29800.0,
+      "poolUtilizationPercent": 100.0
+    },
+    "status": "CRITICAL_POOL_EXHAUSTION",
+    "evidenceSummary": "HikariCP pool is 100% saturated (50/50 active connections). 34 worker threads are blocked waiting for connections."
+  },
+  "gitCommits": [
+    {
+      "commitHash": "a1b2c3d",
+      "author": "dev-alex <alex@autotriage.io>",
+      "timestamp": "2026-08-30T00:30:00Z",
+      "message": "Perf: Scale Tomcat worker threads to 200 to handle flash sale traffic",
+      "diff": "diff --git a/application.yml b/application.yml\n--- a/application.yml\n+++ b/application.yml\n@@ -12,3 +12,4 @@\n server:\n   tomcat:\n     threads:\n-      max: 50\n+      max: 200\n"
+    }
+  ]
+}

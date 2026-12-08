@@ -1,0 +1,29 @@
+groups:
+  - name: autotriage_alerts
+    rules:
+      - alert: HighHttpErrorRate
+        expr: (sum(rate(http_server_requests_seconds_count{status=~"5.."}[1m])) by (service) / sum(rate(http_server_requests_seconds_count[1m])) by (service)) > 0.05
+        for: 10s
+        labels:
+          severity: critical
+        annotations:
+          summary: "High HTTP 5xx error rate on {{ $labels.service }}"
+          description: "Service {{ $labels.service }} has error rate exceeding 5% over 1m"
+
+      - alert: DbPoolExhaustion
+        expr: (hikaricp_connections_pending > 0) or (hikaricp_connections_active >= hikaricp_connections_max and hikaricp_connections_max > 0)
+        for: 5s
+        labels:
+          severity: critical
+        annotations:
+          summary: "HikariCP database connection pool exhaustion on {{ $labels.service }}"
+          description: "Database connection pool on {{ $labels.service }} has pending waiting threads or active equals max"
+
+      - alert: HighLatencyP95
+        expr: histogram_quantile(0.95, sum(rate(http_server_requests_seconds_bucket[1m])) by (le, service)) > 2.0
+        for: 10s
+        labels:
+          severity: warning
+        annotations:
+          summary: "High P95 latency on {{ $labels.service }}"
+          description: "Service {{ $labels.service }} p95 response time is higher than 2.0 seconds"

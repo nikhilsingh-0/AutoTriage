@@ -1,0 +1,9 @@
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5432/autotriage
+    username: autotriage
+    password: autotriage
+
+autotriage:
+  ai:
+    enabled: true

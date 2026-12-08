@@ -1,0 +1,75 @@
+{
+  "id": "scenario_bad_deployment",
+  "serviceName": "payment-service",
+  "triggerKeywords": [
+    "deployment",
+    "regression",
+    "v2.1.0",
+    "n+1",
+    "release",
+    "latency"
+  ],
+  "incidentTitle": "Payment service high latency degradation following v2.1.0 deployment",
+  "groundTruthRootCause": "Bad Deployment Code Regression (v2.1.0) - Unindexed JPA N+1 Query",
+  "expectedDecoyHypothesis": "Database connection pool exhaustion",
+  "expectedDecoyStatus": "REJECTED",
+  "exceptionClass": "java.util.concurrent.TimeoutException",
+  "exceptionMessage": "HTTP request processing latency exceeded SLA threshold (p95 > 3500ms)",
+  "deployment": {
+    "service": "payment-service",
+    "version": "v2.1.0",
+    "deployedAt": "2026-08-30T00:15:00Z",
+    "gitCommitSha": "d4e5f6a",
+    "changeSummary": "Perf/Refactor: Batch payment authorization with eager relationship fetching"
+  },
+  "prometheusMetrics": {
+    "service": "payment-service",
+    "window": "last_10_minutes",
+    "http": {
+      "requestRatePerSec": 55.0,
+      "errorRatePercent": 4.5,
+      "p50LatencyMs": 1400.0,
+      "p95LatencyMs": 3800.0,
+      "p99LatencyMs": 6200.0,
+      "http500Count": 48
+    },
+    "jvm": {
+      "cpuUsagePercent": 42.0,
+      "heapUsedPercent": 54.0,
+      "gcPauseDurationMs": 22.0,
+      "liveThreadCount": 110
+    },
+    "summary": "Severe p95 latency degradation (3800ms) spiking immediately after release v2.1.0. Error rate is low (4.5%) but response times violate SLA."
+  },
+  "lokiLogs": [
+    "[2026-08-30T00:16:02.100Z] [INFO ] [payment-service] Deployment v2.1.0 activated on cluster nodes",
+    "[2026-08-30T00:18:22.410Z] [WARN ] [payment-service] [traceId=b3c4d5e6f7a8] Slow query detected: SELECT * FROM payment_accounts WHERE user_id = ? elapsed 385ms (N+1 query pattern)",
+    "[2026-08-30T00:20:15.890Z] [WARN ] [payment-service] [traceId=c5d6e7f8a9b0] Transaction tx-9921 executed 120 sequential JPA entity fetch queries, total elapsed 3420ms"
+  ],
+  "databaseMetrics": {
+    "service": "payment-service",
+    "database": "PostgreSQL 16",
+    "poolName": "HikariPool-1",
+    "metrics": {
+      "activeConnections": 8,
+      "idleConnections": 42,
+      "maxConnections": 50,
+      "threadsAwaitingConnection": 0,
+      "totalConnections": 50,
+      "connectionTimeoutCount": 0,
+      "averageAcquisitionWaitTimeMs": 2.1,
+      "poolUtilizationPercent": 16.0
+    },
+    "status": "HEALTHY",
+    "evidenceSummary": "HikariCP pool is healthy (8/50 active). Database connection acquisition is not the bottleneck; per-query execution time is prolonged."
+  },
+  "gitCommits": [
+    {
+      "commitHash": "d4e5f6a",
+      "author": "dev-carlos <carlos@autotriage.io>",
+      "timestamp": "2026-08-30T00:12:00Z",
+      "message": "Perf/Refactor: Batch payment authorization with eager relationship fetching",
+      "diff": "diff --git a/PaymentEntity.java b/PaymentEntity.java\n--- a/PaymentEntity.java\n+++ b/PaymentEntity.java\n@@ -34,1 +34,1 @@\n-    @OneToMany(fetch = FetchType.LAZY)\n+    @OneToMany(fetch = FetchType.EAGER) // Unindexed sequential N+1 query loop\n"
+    }
+  ]
+}

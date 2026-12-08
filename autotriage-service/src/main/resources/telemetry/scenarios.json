@@ -1,0 +1,251 @@
+[
+  {
+    "id": "scenario-1-db-pool-exhaustion",
+    "serviceName": "payment-service",
+    "triggerKeywords": ["pool", "database", "hikaricp", "connection acquisition", "cannotacquirelock", "sqltransient", "starvation"],
+    "incidentTitle": "Payment service high latency and database connection acquisition timeout",
+    "exceptionClass": "java.sql.SQLTransientConnectionException",
+    "exceptionMessage": "HikariPool-1 - Connection is not available, request timed out after 30000ms.",
+    "prometheusMetrics": {
+      "service": "payment-service",
+      "window": "last_10_minutes",
+      "http": {
+        "requestRatePerSec": 62.4,
+        "errorRatePercent": 18.5,
+        "p50LatencyMs": 420.0,
+        "p95LatencyMs": 5200.0,
+        "p99LatencyMs": 8500.0,
+        "http500Count": 542
+      },
+      "jvm": {
+        "cpuUsagePercent": 34.2,
+        "heapUsedPercent": 51.0,
+        "gcPauseDurationMs": 14.0,
+        "liveThreadCount": 142
+      },
+      "summary": "p95 latency degraded to 5200ms with 18.5% error rate. CPU (34%) and JVM Heap (51%) are completely healthy."
+    },
+    "lokiLogs": [
+      "[2026-08-30T00:45:01.120Z] [WARN ] [payment-service] [HikariPool-1] Pool stats (total=50, active=50, idle=0, waiting=28)",
+      "[2026-08-30T00:45:04.345Z] [ERROR] [payment-service] [traceId=4bf92f3577b34da6] java.sql.SQLTransientConnectionException: HikariPool-1 - Connection is not available, request timed out after 30000ms.\n    at com.zaxxer.hikari.pool.HikariPool.createTimeoutException(HikariPool.java:696)\n    at com.zaxxer.hikari.pool.HikariPool.getConnection(HikariPool.java:197)\n    at com.zaxxer.hikari.HikariDataSource.getConnection(HikariDataSource.java:128)\n    at org.hibernate.engine.jdbc.connections.internal.DatasourceConnectionProviderImpl.getConnection(DatasourceConnectionProviderImpl.java:122)\n    at com.autotriage.simulator.payment.PaymentService.createPayment(PaymentService.java:42)",
+      "[2026-08-30T00:45:08.890Z] [ERROR] [payment-service] [traceId=7f8e9d0a1b2c3d4e] org.springframework.dao.CannotAcquireLockException: could not execute statement; nested exception is org.hibernate.exception.LockTimeoutException: Connection acquisition timeout",
+      "[2026-08-30T00:45:12.005Z] [ERROR] [payment-service] [traceId=9a8b7c6d5e4f3a2b] HikariPool-1 - Connection is not available, request timed out after 30000ms (active=50, waiting=34)"
+    ],
+    "databaseMetrics": {
+      "service": "payment-service",
+      "database": "PostgreSQL 16",
+      "poolName": "HikariPool-1",
+      "metrics": {
+        "activeConnections": 50,
+        "idleConnections": 0,
+        "maxConnections": 50,
+        "threadsAwaitingConnection": 34,
+        "totalConnections": 50,
+        "connectionTimeoutCount": 210,
+        "averageAcquisitionWaitTimeMs": 29800.0,
+        "poolUtilizationPercent": 100.0
+      },
+      "status": "CRITICAL_POOL_EXHAUSTION",
+      "evidenceSummary": "HikariCP pool is 100% saturated (50/50 active connections). 34 worker threads are blocked waiting for connections."
+    },
+    "gitCommits": [
+      {
+        "commitHash": "a1b2c3d",
+        "author": "dev-alex <alex@autotriage.io>",
+        "timestamp": "2026-08-30T00:30:00Z",
+        "message": "Perf: Scale Tomcat worker threads to 200 to handle flash sale traffic",
+        "diff": "diff --git a/application.yml b/application.yml\n--- a/application.yml\n+++ b/application.yml\n@@ -12,3 +12,4 @@\n server:\n   tomcat:\n     threads:\n-      max: 50\n+      max: 200\n"
+      },
+      {
+        "commitHash": "8f7e6d5",
+        "author": "ci-bot <ci@autotriage.io>",
+        "timestamp": "2026-08-29T18:00:00Z",
+        "message": "Chore: Bump Spring Boot minor patch version",
+        "diff": ""
+      }
+    ]
+  },
+  {
+    "id": "scenario-2-jvm-heap-oom-gc-pressure",
+    "serviceName": "order-service",
+    "triggerKeywords": ["oom", "heap", "gc overhead", "garbage collection", "out of memory"],
+    "incidentTitle": "Order service JVM Heap memory exhaustion and Stop-The-World GC pauses",
+    "exceptionClass": "java.lang.OutOfMemoryError",
+    "exceptionMessage": "Java heap space: GC overhead limit exceeded",
+    "prometheusMetrics": {
+      "service": "order-service",
+      "window": "last_10_minutes",
+      "http": {
+        "requestRatePerSec": 45.0,
+        "errorRatePercent": 32.0,
+        "p50LatencyMs": 1800.0,
+        "p95LatencyMs": 14200.0,
+        "p99LatencyMs": 25000.0,
+        "http500Count": 890
+      },
+      "jvm": {
+        "cpuUsagePercent": 94.5,
+        "heapUsedPercent": 98.6,
+        "heapMaxBytes": 536870912,
+        "heapUsedBytes": 529340000,
+        "gcPauseDurationMs": 12800.0,
+        "gcCountPerMinute": 84
+      },
+      "summary": "Extreme JVM Heap pressure (98.6% used). Stop-the-world Full GC pauses averaging 12.8 seconds causing massive latency spike."
+    },
+    "lokiLogs": [
+      "[2026-08-30T00:46:10.500Z] [WARN ] [order-service] [jvm] [GC] Full GC (Ergonomics) [PSYoungGen: 131072K->131072K] [ParOldGen: 393216K->393180K] 524288K->524252K, [Metaspace: 48120K], 12.4302140 secs",
+      "[2026-08-30T00:46:24.120Z] [ERROR] [order-service] [traceId=e1f2a3b4c5d6] java.lang.OutOfMemoryError: Java heap space\n    at java.base/java.util.Arrays.copyOf(Arrays.java:3512)\n    at java.base/java.util.ArrayList.grow(ArrayList.java:237)\n    at java.base/java.util.ArrayList.addAll(ArrayList.java:689)\n    at com.autotriage.simulator.order.OrderService.cacheRecentOrders(OrderService.java:88)",
+      "[2026-08-30T00:46:32.400Z] [ERROR] [order-service] [traceId=a9b8c7d6e5f4] java.lang.OutOfMemoryError: GC overhead limit exceeded\n    at com.autotriage.simulator.order.OrderService.createOrder(OrderService.java:35)"
+    ],
+    "databaseMetrics": {
+      "service": "order-service",
+      "databaseConfigured": false,
+      "note": "Service does not use relational database connection pool."
+    },
+    "gitCommits": [
+      {
+        "commitHash": "e4f5a6b",
+        "author": "dev-sarah <sarah@autotriage.io>",
+        "timestamp": "2026-08-30T00:35:00Z",
+        "message": "Feature: In-memory cache for recent order lookup to improve response time",
+        "diff": "diff --git a/OrderService.java b/OrderService.java\n--- a/OrderService.java\n+++ b/OrderService.java\n@@ -20,2 +20,4 @@\n+    private static final List<Order> ORDER_CACHE = new ArrayList<>();\n+\n     public Order createOrder(CreateOrderRequest req) {\n+        ORDER_CACHE.add(order); // Unbounded in-memory list without eviction\n"
+      }
+    ]
+  },
+  {
+    "id": "scenario-3-downstream-read-timeout",
+    "serviceName": "order-service",
+    "triggerKeywords": ["downstream", "read timeout", "cascading", "gateway timeout", "504", "payment-service timeout"],
+    "incidentTitle": "Order service cascading failure due to downstream payment-service Read Timeout",
+    "exceptionClass": "org.springframework.web.client.ResourceAccessException",
+    "exceptionMessage": "I/O error on POST request for 'http://payment-service:8080/payments': Read timed out",
+    "prometheusMetrics": {
+      "service": "order-service",
+      "window": "last_10_minutes",
+      "http": {
+        "requestRatePerSec": 58.0,
+        "errorRatePercent": 24.1,
+        "p50LatencyMs": 5100.0,
+        "p95LatencyMs": 6200.0,
+        "http504Count": 620
+      },
+      "downstreamDependencies": {
+        "payment-service": "p95 latency = 5900ms (TIMING OUT)",
+        "inventory-service": "p95 latency = 25ms (HEALTHY)"
+      },
+      "jvm": {
+        "cpuUsagePercent": 28.0,
+        "heapUsedPercent": 42.0
+      },
+      "summary": "Order service is timing out waiting for payment-service responses. Local CPU and memory are normal."
+    },
+    "lokiLogs": [
+      "[2026-08-30T00:47:05.100Z] [WARN ] [order-service] [traceId=1a2b3c4d5e6f] Slow downstream call: POST http://payment-service:8080/payments elapsed 5002ms",
+      "[2026-08-30T00:47:10.320Z] [ERROR] [order-service] [traceId=1a2b3c4d5e6f] org.springframework.web.client.ResourceAccessException: I/O error on POST request for \"http://payment-service:8080/payments\": Read timed out\n    at org.springframework.web.client.DefaultRestClient.readWithMessageConverters(DefaultRestClient.java:220)\n    at com.autotriage.simulator.order.OrderService.createOrder(OrderService.java:49)",
+      "[2026-08-30T00:47:15.800Z] [ERROR] [order-service] [traceId=3e4f5a6b7c8d] org.springframework.web.server.ResponseStatusException: 504 GATEWAY_TIMEOUT \"Payment service failed to respond within 5000ms timeout\""
+    ],
+    "databaseMetrics": {
+      "service": "order-service",
+      "databaseConfigured": false,
+      "note": "No direct database bottleneck in order-service."
+    },
+    "gitCommits": [
+      {
+        "commitHash": "7c8d9e0",
+        "author": "dev-john <john@autotriage.io>",
+        "timestamp": "2026-08-30T00:20:00Z",
+        "message": "Config: Reduce RestTemplate read timeout from 30s to 5s for payment calls",
+        "diff": "diff --git a/RestClientConfig.java b/RestClientConfig.java\n--- a/RestClientConfig.java\n+++ b/RestClientConfig.java\n@@ -15,3 +15,3 @@\n-        .setReadTimeout(Duration.ofSeconds(30))\n+        .setReadTimeout(Duration.ofSeconds(5))\n"
+      }
+    ]
+  },
+  {
+    "id": "scenario-4-inventory-outage-503",
+    "serviceName": "inventory-service",
+    "triggerKeywords": ["503", "service unavailable", "outage", "partition offline", "catalog"],
+    "incidentTitle": "Inventory service complete outage returning HTTP 503 Service Unavailable",
+    "exceptionClass": "org.springframework.web.server.ResponseStatusException",
+    "exceptionMessage": "503 SERVICE_UNAVAILABLE 'Injected inventory outage / replica unavailable'",
+    "prometheusMetrics": {
+      "service": "inventory-service",
+      "window": "last_10_minutes",
+      "http": {
+        "requestRatePerSec": 54.0,
+        "errorRatePercent": 100.0,
+        "p95LatencyMs": 8.0,
+        "http503Count": 3240
+      },
+      "status": "CRITICAL_OUTAGE",
+      "summary": "100% of incoming inventory requests are failing immediately with HTTP 503."
+    },
+    "lokiLogs": [
+      "[2026-08-30T00:48:00.000Z] [ERROR] [inventory-service] Injected failure mode INVENTORY_DOWN: Rejecting inventory check with HTTP 503\norg.springframework.web.server.ResponseStatusException: 503 SERVICE_UNAVAILABLE \"Injected inventory outage\"\n    at com.autotriage.simulator.inventory.InventoryService.getInventory(InventoryService.java:29)\n    at com.autotriage.simulator.inventory.InventoryController.getInventory(InventoryController.java:22)",
+      "[2026-08-30T00:48:05.150Z] [ERROR] [inventory-service] Cannot serve product inventory check: product catalog partition offline"
+    ],
+    "databaseMetrics": {
+      "service": "inventory-service",
+      "databaseConfigured": false,
+      "note": "inventory-service uses in-memory catalog storage and has no relational database pool."
+    },
+    "gitCommits": [
+      {
+        "commitHash": "3f2a1b0",
+        "author": "dev-elena <elena@autotriage.io>",
+        "timestamp": "2026-08-30T00:15:00Z",
+        "message": "Refactor: Switch inventory lookup to direct partition reader without fallback",
+        "diff": "diff --git a/InventoryService.java b/InventoryService.java\n--- a/InventoryService.java\n+++ b/InventoryService.java\n@@ -35,3 +35,3 @@\n-        return catalogCluster.getWithFallback(productId);\n+        return catalogPartition.readDirect(productId); // throws 503 when partition offline\n"
+      }
+    ]
+  },
+  {
+    "id": "scenario-5-third-party-rate-limit-429",
+    "serviceName": "payment-service",
+    "triggerKeywords": ["429", "rate limit", "rate-limiting", "too many requests", "quota", "throttle", "stripe", "banking"],
+    "incidentTitle": "Third-party payment gateway HTTP 429 Too Many Requests rate-limiting",
+    "exceptionClass": "org.springframework.web.client.HttpClientErrorException.TooManyRequests",
+    "exceptionMessage": "429 Too Many Requests: Rate limit exceeded on banking payment partner API",
+    "prometheusMetrics": {
+      "service": "payment-service",
+      "window": "last_10_minutes",
+      "http": {
+        "requestRatePerSec": 75.0,
+        "errorRatePercent": 45.0,
+        "p50LatencyMs": 120.0,
+        "p95LatencyMs": 180.0,
+        "http429Count": 1650
+      },
+      "jvm": {
+        "cpuUsagePercent": 22.0,
+        "heapUsedPercent": 35.0
+      },
+      "summary": "External banking gateway rejecting transactions with HTTP 429 (Rate Limit Exceeded). Local service CPU and database are completely healthy."
+    },
+    "lokiLogs": [
+      "[2026-08-30T00:49:01.000Z] [WARN ] [payment-service] External payment gateway returned HTTP 429 Too Many Requests (Retry-After: 30s)",
+      "[2026-08-30T00:49:03.250Z] [ERROR] [payment-service] [traceId=9f8e7d6c5b4a] org.springframework.web.client.HttpClientErrorException$TooManyRequests: 429 Too Many Requests: \"{\\\"error\\\": \\\"rate_limit_exceeded\\\", \\\"message\\\": \\\"Account quota exceeded 50 req/sec limit\\\"}\"\n    at org.springframework.web.client.HttpClientErrorException.create(HttpClientErrorException.java:115)\n    at com.autotriage.simulator.payment.PaymentService.chargeExternalCard(PaymentService.java:78)"
+    ],
+    "databaseMetrics": {
+      "service": "payment-service",
+      "database": "PostgreSQL 16",
+      "metrics": {
+        "activeConnections": 4,
+        "idleConnections": 46,
+        "maxConnections": 50,
+        "threadsAwaitingConnection": 0,
+        "poolUtilizationPercent": 8.0
+      },
+      "status": "HEALTHY",
+      "evidenceSummary": "Database connection pool is 92% idle (4/50 active). Database is NOT the bottleneck."
+    },
+    "gitCommits": [
+      {
+        "commitHash": "9c8b7a6",
+        "author": "dev-mike <mike@autotriage.io>",
+        "timestamp": "2026-08-30T00:40:00Z",
+        "message": "Feature: Add instant payment retry loop on gateway failures without backoff",
+        "diff": "diff --git a/PaymentGatewayClient.java b/PaymentGatewayClient.java\n--- a/PaymentGatewayClient.java\n+++ b/PaymentGatewayClient.java\n@@ -45,3 +45,5 @@\n+        for (int i = 0; i < 5; i++) {\n+            try { return callGateway(req); } catch (Exception e) { /* immediate retry */ }\n+        }\n"
+      }
+    ]
+  }
+]

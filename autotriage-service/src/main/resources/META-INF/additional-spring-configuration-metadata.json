@@ -1,0 +1,5 @@
+{"properties": [{
+  "name": "autotriage.ai.enabled",
+  "type": "java.lang.String",
+  "description": "A description for 'autotriage.ai.enabled'"
+}]}

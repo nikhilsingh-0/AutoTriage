@@ -1,0 +1,15 @@
+global:
+  resolve_timeout: 1m
+
+route:
+  group_by: ['alertname', 'service']
+  group_wait: 5s
+  group_interval: 10s
+  repeat_interval: 30s
+  receiver: 'autotriage-webhook'
+
+receivers:
+  - name: 'autotriage-webhook'
+    webhook_configs:
+      - url: 'http://autotriage-service:8080/api/v1/alerts'
+        send_resolved: true

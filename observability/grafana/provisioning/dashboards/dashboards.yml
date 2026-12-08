@@ -1,0 +1,11 @@
+apiVersion: 1
+
+providers:
+  - name: AutoTriage
+    orgId: 1
+    folder: AutoTriage
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 30
+    options:
+      path: /var/lib/grafana/dashboards

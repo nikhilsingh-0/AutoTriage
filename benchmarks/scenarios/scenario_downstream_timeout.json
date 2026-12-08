@@ -1,0 +1,57 @@
+{
+  "id": "scenario_downstream_timeout",
+  "serviceName": "order-service",
+  "triggerKeywords": [
+    "downstream",
+    "read timeout",
+    "cascading",
+    "gateway timeout",
+    "504",
+    "payment-service timeout"
+  ],
+  "incidentTitle": "Order service cascading failure due to downstream payment-service Read Timeout",
+  "groundTruthRootCause": "Downstream Dependency Latency and Timeout on payment-service",
+  "expectedDecoyHypothesis": "Order service internal database connection pool exhaustion",
+  "expectedDecoyStatus": "REJECTED",
+  "exceptionClass": "org.springframework.web.client.ResourceAccessException",
+  "exceptionMessage": "I/O error on POST request for 'http://payment-service:8080/payments': Read timed out",
+  "prometheusMetrics": {
+    "service": "order-service",
+    "window": "last_10_minutes",
+    "http": {
+      "requestRatePerSec": 58.0,
+      "errorRatePercent": 24.1,
+      "p50LatencyMs": 5100.0,
+      "p95LatencyMs": 6200.0,
+      "http504Count": 620
+    },
+    "downstreamDependencies": {
+      "payment-service": "p95 latency = 5900ms (TIMING OUT)",
+      "inventory-service": "p95 latency = 25ms (HEALTHY)"
+    },
+    "jvm": {
+      "cpuUsagePercent": 28.0,
+      "heapUsedPercent": 42.0
+    },
+    "summary": "Order service is timing out waiting for payment-service responses. Local CPU (28%) and memory (42%) are normal."
+  },
+  "lokiLogs": [
+    "[2026-08-30T00:47:05.100Z] [WARN ] [order-service] [traceId=1a2b3c4d5e6f] Slow downstream call: POST http://payment-service:8080/payments elapsed 5002ms",
+    "[2026-08-30T00:47:10.320Z] [ERROR] [order-service] [traceId=1a2b3c4d5e6f] org.springframework.web.client.ResourceAccessException: I/O error on POST request for \"http://payment-service:8080/payments\": Read timed out\n    at org.springframework.web.client.DefaultRestClient.readWithMessageConverters(DefaultRestClient.java:220)\n    at com.autotriage.simulator.order.OrderService.createOrder(OrderService.java:49)",
+    "[2026-08-30T00:47:15.800Z] [ERROR] [order-service] [traceId=3e4f5a6b7c8d] org.springframework.web.server.ResponseStatusException: 504 GATEWAY_TIMEOUT \"Payment service failed to respond within 5000ms timeout\""
+  ],
+  "databaseMetrics": {
+    "service": "order-service",
+    "databaseConfigured": false,
+    "note": "No direct database bottleneck in order-service."
+  },
+  "gitCommits": [
+    {
+      "commitHash": "7c8d9e0",
+      "author": "dev-john <john@autotriage.io>",
+      "timestamp": "2026-08-30T00:20:00Z",
+      "message": "Config: Reduce RestTemplate read timeout from 30s to 5s for payment calls",
+      "diff": "diff --git a/RestClientConfig.java b/RestClientConfig.java\n--- a/RestClientConfig.java\n+++ b/RestClientConfig.java\n@@ -15,3 +15,3 @@\n-        .setReadTimeout(Duration.ofSeconds(30))\n+        .setReadTimeout(Duration.ofSeconds(5))\n"
+    }
+  ]
+}

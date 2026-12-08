@@ -1,0 +1,261 @@
+services:
+  # ==========================================
+  # 1. DATABASE (PostgreSQL 16 with pgvector)
+  # ==========================================
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: autotriage-postgres
+    command: postgres -c shared_buffers=64MB -c max_connections=50 -c work_mem=4MB -c maintenance_work_mem=16MB
+    environment:
+      POSTGRES_DB: ${AUTOTRIAGE_POSTGRES_DB:-autotriage}
+      POSTGRES_USER: ${AUTOTRIAGE_POSTGRES_USER:-autotriage}
+      POSTGRES_PASSWORD: ${AUTOTRIAGE_POSTGRES_PASSWORD:-autotriage}
+      TZ: UTC
+    volumes:
+      - ./docker/postgres-init:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+  # ==========================================
+  # 2. EVENT STREAMING (Apache Kafka 3.7 KRaft)
+  # ==========================================
+  kafka:
+    image: apache/kafka:3.7.0
+    container_name: autotriage-kafka
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9091,EXTERNAL://:9094
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,EXTERNAL://localhost:9094
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9091
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_NUM_PARTITIONS: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+    ports:
+      - "9092:9092"
+      - "9094:9094"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 300M
+
+  # ==========================================
+  # 3. METRICS OBSERVABILITY (Prometheus)
+  # ==========================================
+  prometheus:
+    image: prom/prometheus:v2.52.0
+    container_name: autotriage-prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./observability/prometheus/alert.rules.yml:/etc/prometheus/alert.rules.yml:ro
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --web.enable-lifecycle
+    depends_on:
+      - alertmanager
+    deploy:
+      resources:
+        limits:
+          memory: 150M
+
+  # ==========================================
+  # 4. ALERTING LIFECYCLE (Alertmanager)
+  # ==========================================
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    container_name: autotriage-alertmanager
+    ports:
+      - "9093:9093"
+    volumes:
+      - ./observability/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+    deploy:
+      resources:
+        limits:
+          memory: 100M
+
+  # ==========================================
+  # 5. LOG AGGREGATION (Loki & Promtail)
+  # ==========================================
+  loki:
+    image: grafana/loki:3.0.0
+    container_name: autotriage-loki
+    ports:
+      - "3100:3100"
+    volumes:
+      - ./observability/loki/loki-config.yml:/etc/loki/local-config.yaml:ro
+    command: -config.file=/etc/loki/local-config.yaml
+    deploy:
+      resources:
+        limits:
+          memory: 150M
+
+  promtail:
+    image: grafana/promtail:3.0.0
+    container_name: autotriage-promtail
+    volumes:
+      - ./observability/promtail/promtail-config.yml:/etc/promtail/config.yml:ro
+      - app-logs:/logs:ro
+    command: -config.file=/etc/promtail/config.yml
+    depends_on:
+      - loki
+    deploy:
+      resources:
+        limits:
+          memory: 100M
+
+  # ==========================================
+  # 6. SRE DASHBOARD (Grafana)
+  # ==========================================
+  grafana:
+    image: grafana/grafana:11.0.0
+    container_name: autotriage-grafana
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=${GRAFANA_ADMIN_USER:-admin}
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-admin}
+      - GF_USERS_ALLOW_SIGN_UP=false
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+    depends_on:
+      - prometheus
+      - loki
+    deploy:
+      resources:
+        limits:
+          memory: 150M
+
+  # ==========================================
+  # 7. AUTOTRIAGE CORE SERVICE
+  # ==========================================
+  autotriage-service:
+    build:
+      context: .
+      dockerfile: docker/spring-boot.Dockerfile
+      args:
+        JAR_FILE: autotriage-service/target/autotriage-service-0.0.1-SNAPSHOT.jar
+    container_name: autotriage-service
+    environment:
+      SPRING_PROFILES_ACTIVE: local
+      AUTOTRIAGE_DATASOURCE_URL: jdbc:postgresql://postgres:5432/autotriage
+      AUTOTRIAGE_DATASOURCE_USERNAME: ${AUTOTRIAGE_POSTGRES_USER:-autotriage}
+      AUTOTRIAGE_DATASOURCE_PASSWORD: ${AUTOTRIAGE_POSTGRES_PASSWORD:-autotriage}
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      PROMETHEUS_URL: http://prometheus:9090
+      LOKI_URL: http://loki:3100
+      LOG_FILE: /logs/autotriage-service.log
+    ports:
+      - "8080:8080"
+    volumes:
+      - app-logs:/logs
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      prometheus:
+        condition: service_started
+      loki:
+        condition: service_started
+    deploy:
+      resources:
+        limits:
+          memory: 300M
+
+  # ==========================================
+  # 8. SIMULATOR MICROSERVICES
+  # ==========================================
+  order-service:
+    build:
+      context: .
+      dockerfile: docker/spring-boot.Dockerfile
+      args:
+        JAR_FILE: simulator/order-service/target/order-service-0.0.1-SNAPSHOT.jar
+    container_name: simulator-order
+    environment:
+      SPRING_PROFILES_ACTIVE: local
+      SERVER_PORT: 8080
+      PAYMENT_BASE_URL: http://payment-service:8080
+      LOG_FILE: /logs/order-service.log
+    ports:
+      - "8081:8080"
+    volumes:
+      - app-logs:/logs
+    depends_on:
+      - payment-service
+    deploy:
+      resources:
+        limits:
+          memory: 220M
+
+  payment-service:
+    build:
+      context: .
+      dockerfile: docker/spring-boot.Dockerfile
+      args:
+        JAR_FILE: simulator/payment-service/target/payment-service-0.0.1-SNAPSHOT.jar
+    container_name: simulator-payment
+    environment:
+      SPRING_PROFILES_ACTIVE: local
+      SERVER_PORT: 8080
+      PAYMENT_DATASOURCE_URL: jdbc:postgresql://postgres:5432/payment
+      PAYMENT_DATASOURCE_USERNAME: ${PAYMENT_POSTGRES_USER:-payment}
+      PAYMENT_DATASOURCE_PASSWORD: ${PAYMENT_POSTGRES_PASSWORD:-payment}
+      LOG_FILE: /logs/payment-service.log
+    ports:
+      - "8082:8080"
+    volumes:
+      - app-logs:/logs
+    depends_on:
+      postgres:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 220M
+
+  # ==========================================
+  # 9. CONTINUOUS TRAFFIC GENERATOR (k6)
+  # ==========================================
+  k6:
+    image: grafana/k6:latest
+    container_name: autotriage-k6
+    volumes:
+      - ./scripts/k6-load-test.js:/scripts/k6-load-test.js:ro
+    environment:
+      TARGET_URL: http://order-service:8080
+    command: run /scripts/k6-load-test.js
+    depends_on:
+      - order-service
+    deploy:
+      resources:
+        limits:
+          memory: 100M
+
+volumes:
+  app-logs:

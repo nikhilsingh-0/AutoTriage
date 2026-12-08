@@ -1,0 +1,71 @@
+spring:
+  application:
+    name: autotriage-service
+  ai:
+    openai:
+      base-url: ${NVIDIA_BASE_URL:https://integrate.api.nvidia.com/v1}
+      api-key: ${NVIDIA_API_KEY:}
+      chat:
+        model: ${NVIDIA_MODEL:moonshotai/kimi-k3}
+  datasource:
+    url: ${AUTOTRIAGE_DATASOURCE_URL:jdbc:postgresql://localhost:5432/autotriage}
+    username: ${AUTOTRIAGE_POSTGRES_USER:autotriage}
+    password: ${AUTOTRIAGE_POSTGRES_PASSWORD:autotriage}
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: true
+    validate-on-migrate: true
+
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+    consumer:
+      group-id: autotriage-investigation-group
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.JsonDeserializer
+      properties:
+        spring.json.trusted.packages: "*"
+    listener:
+      auto-startup: ${KAFKA_LISTENER_AUTO_STARTUP:true}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  tracing:
+    sampling:
+      probability: ${TRACING_SAMPLING_PROBABILITY:1.0}
+  otlp:
+    tracing:
+      endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:http://localhost:4318/v1/traces}
+
+logging:
+  structured:
+    format:
+      console: ecs
+      file: ecs
+  file:
+    name: ${LOG_FILE:logs/autotriage-service.log}
+
+autotriage:
+  ai:
+    enabled: ${AUTOTRIAGE_AI_ENABLED:true}
+  kafka:
+    topic: ${AUTOTRIAGE_KAFKA_TOPIC:incident.detected}
+  telemetry:
+    prometheus-url: ${PROMETHEUS_URL:http://localhost:9090}
+    loki-url: ${LOKI_URL:http://localhost:3100}
