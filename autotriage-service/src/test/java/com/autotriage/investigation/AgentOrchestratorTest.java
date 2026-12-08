@@ -12,6 +12,7 @@ import com.autotriage.investigation.tool.KnowledgeBaseTool;
 import com.autotriage.investigation.tool.LogsTool;
 import com.autotriage.investigation.tool.MetricsTool;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -79,7 +80,7 @@ class AgentOrchestratorTest {
     }
 
     @Test
-    @DisplayName("AI Investigation: executes intercepted tools, computes HIGH confidence, and rejects Decoy Postmortem #042")
+    @DisplayName("AI Investigation: exposes both LogsTool callbacks, computes HIGH confidence, and rejects Decoy Postmortem #042")
     void investigatesDbPoolExhaustionViaChatClientAndRejectsDecoy() {
         IncidentEntity incident = new IncidentEntity(
                 "AT-orch-001", "fp-pool", "payment-service", "critical",
@@ -91,6 +92,8 @@ class AgentOrchestratorTest {
                 .thenReturn("{\"active\": 10, \"pending\": 18, \"max\": 10}");
         lenient().when(logsTool.searchLogs("payment-service"))
                 .thenReturn("ConnectionTimeoutException on HikariPool-1");
+        lenient().when(logsTool.searchLogsByTraceId(anyString()))
+                .thenReturn("ConnectionTimeoutException on HikariPool-1");
         lenient().when(deploymentTool.getRecentDeployments("payment-service"))
                 .thenReturn("{\"recentDeployments\": []}");
         lenient().when(knowledgeBaseTool.searchKnowledgeBase(anyString()))
@@ -101,19 +104,23 @@ class AgentOrchestratorTest {
         ChatClient.ChatClientRequestSpec requestSpec = mock(ChatClient.ChatClientRequestSpec.class);
         ChatClient.CallResponseSpec callResponseSpec = mock(ChatClient.CallResponseSpec.class);
 
+        List<String> registeredToolNames = new ArrayList<>();
+
         when(chatClientBuilderProvider.getIfAvailable()).thenReturn(builder);
         when(builder.defaultSystem(anyString())).thenReturn(builder);
         when(builder.build()).thenReturn(chatClient);
         when(chatClient.prompt()).thenReturn(requestSpec);
         when(requestSpec.user(anyString())).thenReturn(requestSpec);
         when(requestSpec.tools(any(Object[].class))).thenAnswer(inv -> {
-            String toolArgs = "{\"serviceName\":\"payment-service\",\"queryOrService\":\"payment-service\",\"query\":\"payment-service\"}";
+            String toolArgs = "{\"serviceName\":\"payment-service\",\"queryOrService\":\"payment-service\",\"traceId\":\"trace-123\",\"query\":\"payment-service\"}";
             for (Object arg : inv.getArguments()) {
                 if (arg instanceof ToolCallback callback) {
+                    registeredToolNames.add(callback.getToolDefinition().name());
                     callback.call(toolArgs);
                 } else if (arg instanceof Object[] nested) {
                     for (Object item : nested) {
                         if (item instanceof ToolCallback callback) {
+                            registeredToolNames.add(callback.getToolDefinition().name());
                             callback.call(toolArgs);
                         }
                     }
@@ -154,8 +161,12 @@ class AgentOrchestratorTest {
         assertTrue(diagnosis.confidenceReasoning().contains("Corroborated by"));
         assertTrue(diagnosis.confidenceReasoning().contains("Decoy hypothesis successfully rejected"));
 
-        verify(investigationStepRepository, times(5)).save(any());
-        assertEquals(5, toolInterceptor.getStepCount("AT-orch-001"));
+        assertTrue(registeredToolNames.contains("searchLogs"), "searchLogs tool must be registered");
+        assertTrue(registeredToolNames.contains("searchLogsByTraceId"), "searchLogsByTraceId tool must be registered");
+        assertEquals(6, registeredToolNames.size());
+
+        verify(investigationStepRepository, times(6)).save(any());
+        assertEquals(6, toolInterceptor.getStepCount("AT-orch-001"));
     }
 
     @Test

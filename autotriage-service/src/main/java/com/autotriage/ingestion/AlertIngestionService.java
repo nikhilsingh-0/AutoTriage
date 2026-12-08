@@ -50,7 +50,7 @@ public class AlertIngestionService {
     public List<AlertIngestionResult> processWebhook(AlertmanagerWebhookPayload payload) {
         if (payload == null || payload.alerts() == null || payload.alerts().isEmpty()) {
             log.warn("event=empty_alertmanager_payload");
-            return List.of();
+            return List.of(AlertIngestionResult.ignored("Webhook payload contains no alerts"));
         }
 
         log.info("event=alertmanager_webhook_received alert_count={} status={}",

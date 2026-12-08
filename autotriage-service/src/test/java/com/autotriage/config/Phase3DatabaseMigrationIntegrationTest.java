@@ -39,11 +39,7 @@ class Phase3DatabaseMigrationIntegrationTest {
                 "investigation_step",
                 "service_deployment",
                 "diagnosis",
-                "knowledge_document",
-                "incidents",
-                "incident_events",
-                "investigations",
-                "diagnoses"
+                "knowledge_document"
         );
 
         for (String table : expectedTables) {

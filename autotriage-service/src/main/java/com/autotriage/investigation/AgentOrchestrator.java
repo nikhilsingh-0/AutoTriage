@@ -9,6 +9,7 @@ import com.autotriage.investigation.tool.KnowledgeBaseTool;
 import com.autotriage.investigation.tool.LogsTool;
 import com.autotriage.investigation.tool.MetricsTool;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -34,7 +35,7 @@ public class AgentOrchestrator {
 
             MANDATORY INVESTIGATION WORKFLOW:
             1. Query getServiceMetrics(serviceName) to examine 5xx error rate, p95 latency, CPU utilization, and JVM heap.
-            2. Query searchLogs(serviceName) to examine error traces, exceptions, and correlated trace hops.
+            2. Query searchLogs(serviceName) (and searchLogsByTraceId(traceId) for cross-service traces) to examine error traces and exceptions.
             3. Query getDatabaseMetrics(serviceName) if pool saturation or database latency is suspected.
             4. Query getRecentDeployments(serviceName) to verify if a new release occurred in the last 2 hours.
             5. Query searchKnowledgeBase(query) to find runbooks and historical postmortems (including Decoy Postmortem #042).
@@ -112,14 +113,14 @@ public class AgentOrchestrator {
                                                    String serviceName, String title, String severity,
                                                    boolean enableRag, boolean enableDeployTool) {
         List<ToolCallback> rawCallbacksList = new ArrayList<>();
-        rawCallbacksList.add(ToolCallbacks.from(metricsTool)[0]);
-        rawCallbacksList.add(ToolCallbacks.from(dbPoolTool)[0]);
-        rawCallbacksList.add(ToolCallbacks.from(logsTool)[0]);
+        Collections.addAll(rawCallbacksList, ToolCallbacks.from(metricsTool));
+        Collections.addAll(rawCallbacksList, ToolCallbacks.from(dbPoolTool));
+        Collections.addAll(rawCallbacksList, ToolCallbacks.from(logsTool));
         if (enableDeployTool) {
-            rawCallbacksList.add(ToolCallbacks.from(deploymentTool)[0]);
+            Collections.addAll(rawCallbacksList, ToolCallbacks.from(deploymentTool));
         }
         if (enableRag) {
-            rawCallbacksList.add(ToolCallbacks.from(knowledgeBaseTool)[0]);
+            Collections.addAll(rawCallbacksList, ToolCallbacks.from(knowledgeBaseTool));
         }
 
         List<ToolCallback> interceptedTools = toolInterceptor.wrapAll(

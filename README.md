@@ -120,11 +120,17 @@ You can also toggle failure modes directly on `payment-service`:
 
 ## Running Tests
 
+Run the full test suite (requires Docker Desktop running for PostgreSQL Testcontainers):
+
 ```powershell
 .\mvnw.cmd test
 ```
 
-> **Note:** Integration tests using PostgreSQL/Kafka Testcontainers require a running Docker daemon. Unit tests in `autotriage-service` can be run selectively with `-Dtest=...`.
+> **Note:** PostgreSQL Testcontainers integration tests (`AlertIngestionIntegrationTest`, `Phase3DatabaseMigrationIntegrationTest`) require a running Docker daemon—`.\mvnw.cmd test` will fail on `AlertIngestionIntegrationTest` if Docker is stopped. To run unit tests without Docker, filter with `-Dtest`, e.g.:
+>
+> ```powershell
+> .\mvnw.cmd test "-Dtest=AlertIngestionServiceTest,AgentOrchestratorTest" -pl autotriage-service
+> ```
 
 ---
 
