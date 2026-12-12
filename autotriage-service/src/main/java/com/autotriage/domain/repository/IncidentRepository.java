@@ -16,7 +16,7 @@ public interface IncidentRepository extends JpaRepository<IncidentEntity, String
     Optional<IncidentEntity> findFirstByAlertFingerprintAndStatusIn(
             String alertFingerprint, Collection<String> statuses);
 
-    Optional<IncidentEntity> findFirstByAlertFingerprintAndStatusNot(
+    List<IncidentEntity> findAllByAlertFingerprintAndStatusNot(
             String alertFingerprint, String status);
 
     List<IncidentEntity> findByStatus(String status);

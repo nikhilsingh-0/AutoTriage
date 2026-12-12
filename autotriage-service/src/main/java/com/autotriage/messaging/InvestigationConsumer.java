@@ -62,7 +62,7 @@ public class InvestigationConsumer {
 
         IncidentEntity incident = optIncident.get();
 
-        // Consumer Idempotency Guard (Section 6)
+        // Consumer Idempotency Guard
         // If status != DETECTED, the message is acknowledged and discarded immediately
         if (!"DETECTED".equalsIgnoreCase(incident.getStatus())) {
             log.info("event=duplicate_investigation_discarded incidentId={} currentStatus={}",

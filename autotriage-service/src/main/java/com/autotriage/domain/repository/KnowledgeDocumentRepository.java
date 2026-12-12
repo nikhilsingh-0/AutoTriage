@@ -23,7 +23,7 @@ public interface KnowledgeDocumentRepository extends JpaRepository<KnowledgeDocu
 
     @Query(value = """
             SELECT * FROM knowledge_document 
-            WHERE metadata -> 'tags' ?? :tag
+            WHERE jsonb_exists(metadata -> 'tags', :tag)
             """, nativeQuery = true)
     List<KnowledgeDocumentEntity> findByTag(@Param("tag") String tag);
 }

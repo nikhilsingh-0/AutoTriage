@@ -4,7 +4,6 @@ import com.autotriage.investigation.ConfidenceCalculator.ConfidenceResult;
 import com.autotriage.investigation.model.Hypothesis;
 import com.autotriage.investigation.model.StructuredDiagnosis;
 import com.autotriage.investigation.tool.DbPoolTool;
-import com.autotriage.investigation.tool.DeploymentTool;
 import com.autotriage.investigation.tool.KnowledgeBaseTool;
 import com.autotriage.investigation.tool.LogsTool;
 import com.autotriage.investigation.tool.MetricsTool;
@@ -31,14 +30,13 @@ public class AgentOrchestrator {
 
     private static final String SRE_INVESTIGATION_SYSTEM_PROMPT = """
             You are an expert SRE incident investigation agent for a distributed microservices platform.
-            Your task is to investigate a production alert autonomously using read-only telemetry and deployment tools.
+            Your task is to investigate a production alert autonomously using read-only telemetry and knowledge base tools.
 
             MANDATORY INVESTIGATION WORKFLOW:
             1. Query getServiceMetrics(serviceName) to examine 5xx error rate, p95 latency, CPU utilization, and JVM heap.
             2. Query searchLogs(serviceName) (and searchLogsByTraceId(traceId) for cross-service traces) to examine error traces and exceptions.
             3. Query getDatabaseMetrics(serviceName) if pool saturation or database latency is suspected.
-            4. Query getRecentDeployments(serviceName) to verify if a new release occurred in the last 2 hours.
-            5. Query searchKnowledgeBase(query) to find runbooks and historical postmortems (including Decoy Postmortem #042).
+            4. Query searchKnowledgeBase(query) to find runbooks and historical postmortems (including Decoy Postmortem #042).
 
             DECOY VERIFICATION:
             - When knowledge base returns historical postmortems (e.g. Decoy Postmortem #042 CPU Throttling), verify against live telemetry.
@@ -56,7 +54,6 @@ public class AgentOrchestrator {
     private final MetricsTool metricsTool;
     private final DbPoolTool dbPoolTool;
     private final LogsTool logsTool;
-    private final DeploymentTool deploymentTool;
     private final KnowledgeBaseTool knowledgeBaseTool;
     private final ToolInterceptor toolInterceptor;
     private final ConfidenceCalculator confidenceCalculator;
@@ -67,7 +64,6 @@ public class AgentOrchestrator {
             MetricsTool metricsTool,
             DbPoolTool dbPoolTool,
             LogsTool logsTool,
-            DeploymentTool deploymentTool,
             KnowledgeBaseTool knowledgeBaseTool,
             ToolInterceptor toolInterceptor,
             ConfidenceCalculator confidenceCalculator,
@@ -76,7 +72,6 @@ public class AgentOrchestrator {
         this.metricsTool = metricsTool;
         this.dbPoolTool = dbPoolTool;
         this.logsTool = logsTool;
-        this.deploymentTool = deploymentTool;
         this.knowledgeBaseTool = knowledgeBaseTool;
         this.toolInterceptor = toolInterceptor;
         this.confidenceCalculator = confidenceCalculator;
@@ -84,41 +79,47 @@ public class AgentOrchestrator {
     }
 
     public StructuredDiagnosis investigate(String incidentId, String serviceName, String title, String severity) {
-        return investigate(incidentId, serviceName, title, severity, true, true);
+        return investigate(incidentId, serviceName, title, severity, true);
     }
 
     public StructuredDiagnosis investigate(String incidentId, String serviceName, String title, String severity,
-                                           boolean enableRag, boolean enableDeployTool) {
-        log.info("event=agent_investigation_started incidentId={} service={} title='{}' rag={} deployTool={}",
-                incidentId, serviceName, title, enableRag, enableDeployTool);
+                                           boolean enableRag) {
+
+        log.info("event=agent_investigation_started incidentId={} service={} title='{}' severity={} rag={}",
+                incidentId, serviceName, title, severity, enableRag);
 
         toolInterceptor.reset(incidentId);
 
         ChatClient.Builder builder = chatClientBuilderProvider.getIfAvailable();
         if (!aiEnabled || builder == null) {
             String reason = !aiEnabled ? "AI investigation is disabled" : "ChatClient.Builder bean is unavailable";
-            log.warn("event=ai_unavailable incidentId={} reason='{}'", incidentId, reason);
+            log.warn("event=ai_unavailable incidentId={} service={} reason='{}'",
+                    incidentId, serviceName, reason);
             return inconclusiveDiagnosis(incidentId, serviceName, reason);
         }
 
         try {
-            return runAiInvestigation(builder, incidentId, serviceName, title, severity, enableRag, enableDeployTool);
+            StructuredDiagnosis diagnosis = runAiInvestigation(builder, incidentId, serviceName, title, severity, enableRag);
+            log.info("event=agent_investigation_completed incidentId={} service={} confidence={} stepsUsed={}/{} budgetExhausted={}",
+                    incidentId, serviceName, diagnosis.confidence(),
+                    toolInterceptor.getStepCount(incidentId), ToolInterceptor.MAX_STEPS,
+                    toolInterceptor.isBudgetExhausted(incidentId));
+            return diagnosis;
         } catch (Exception e) {
-            log.error("event=llm_investigation_failed incidentId={} reason='{}'", incidentId, e.getMessage(), e);
+            log.error("event=llm_investigation_failed incidentId={} service={} stepsUsed={}/{} reason='{}'",
+                    incidentId, serviceName, toolInterceptor.getStepCount(incidentId),
+                    ToolInterceptor.MAX_STEPS, e.getMessage(), e);
             return inconclusiveDiagnosis(incidentId, serviceName, "LLM investigation failed: " + e.getMessage());
         }
     }
 
     private StructuredDiagnosis runAiInvestigation(ChatClient.Builder builder, String incidentId,
                                                    String serviceName, String title, String severity,
-                                                   boolean enableRag, boolean enableDeployTool) {
+                                                   boolean enableRag) {
         List<ToolCallback> rawCallbacksList = new ArrayList<>();
         Collections.addAll(rawCallbacksList, ToolCallbacks.from(metricsTool));
         Collections.addAll(rawCallbacksList, ToolCallbacks.from(dbPoolTool));
         Collections.addAll(rawCallbacksList, ToolCallbacks.from(logsTool));
-        if (enableDeployTool) {
-            Collections.addAll(rawCallbacksList, ToolCallbacks.from(deploymentTool));
-        }
         if (enableRag) {
             Collections.addAll(rawCallbacksList, ToolCallbacks.from(knowledgeBaseTool));
         }
@@ -138,7 +139,7 @@ public class AgentOrchestrator {
                 - Title: %s
                 - Severity: %s
 
-                Invoke telemetry, database, deployment, and knowledge base tools to identify the verified root cause.
+                Invoke telemetry, database, and knowledge base tools to identify the verified root cause.
                 Formulate structured hypotheses (evaluating potential decoys) and return empirical evidence.
                 """, incidentId, serviceName, title, severity);
 

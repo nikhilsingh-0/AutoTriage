@@ -151,41 +151,8 @@ public class TelemetrySimulationService {
         return "{\"service\": \"" + serviceName + "\", \"databaseConfigured\": false}";
     }
 
-    public String getCommitsForService(String serviceName) {  
-        Optional<SimulationScenario> match = findBestMatch(serviceName);
-        if (match.isPresent() && match.get().gitCommits() != null && !match.get().gitCommits().isEmpty()) {
-            try {
-                return OBJECT_MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(match.get().gitCommits());
-            } catch (Exception e) {
-                log.warn("Failed to serialize git commits", e);
-            }
-        }
-        return "[]";
-    }
-
-    public String getCommitDiffForService(String serviceName, String commitHash) {
-        Optional<SimulationScenario> match = findBestMatch(serviceName);
-        if (match.isPresent() && match.get().gitCommits() != null) {
-            for (GitCommitInfo c : match.get().gitCommits()) {
-                if (commitHash == null || commitHash.isBlank() || c.commitHash().equalsIgnoreCase(commitHash)) {
-                    return c.diff() != null && !c.diff().isBlank() ? c.diff() : "No diff available for commit " + c.commitHash();
-                }
-            }
-        }
-        return "Commit not found: " + commitHash;
-    }
-
     public List<SimulationScenario> getAllScenarios() {
         return List.copyOf(scenarios);
-    }
-
-    @JsonIgnoreProperties(ignoreUnknown = true)
-    public record GitCommitInfo(
-            String commitHash,
-            String author,
-            String timestamp,
-            String message,
-            String diff) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
@@ -198,7 +165,6 @@ public class TelemetrySimulationService {
             String exceptionMessage,
             JsonNode prometheusMetrics,
             List<String> lokiLogs,
-            JsonNode databaseMetrics,
-            List<GitCommitInfo> gitCommits) {
+            JsonNode databaseMetrics) {
     }
 }

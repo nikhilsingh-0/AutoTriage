@@ -16,14 +16,17 @@ Simulator Services (order-service, payment-service)
         └── Logs    ──▶ Promtail ──▶ Loki                       ▼
                                                      AlertIngestionService
                                                      (Fingerprint Dedup + Postgres)
-                                                                │
-                                                                ▼
-                                                     Kafka (incident.detected)
-                                                                │
-                                                                ▼
+                                                        │               ▲
+                                       AFTER_COMMIT     │               │ Poll DETECTED > 30s
+                                      (attempt = 1)     ▼               │ (every 15s)
+                                                     Kafka ◀──── StaleIncidentSweeper
+                                               (incident.detected)  (via SchedulerConfig)
+                                                        │
+                                                        ▼
                                                      InvestigationConsumer
-                                                                │
-                                                                ▼
+                                                     (Idempotency Guard)
+                                                        │
+                                                        ▼
                                                      AgentOrchestrator (Spring AI)
                                                      ├─ ToolInterceptor (MAX_STEPS=8, DB audit)
                                                      ├─ MetricsTool (Prometheus / simulation)
@@ -32,9 +35,37 @@ Simulator Services (order-service, payment-service)
                                                      ├─ DeploymentTool (service_deployment DB)
                                                      ├─ KnowledgeBaseTool (runbooks & decoys)
                                                      └─ ConfidenceCalculator (deterministic)
-                                                                │
-                                                                ▼
+                                                        │
+                                                        ▼
                                                      Web Console (http://localhost:8080)
+```
+
+### Scheduled Recovery Flow (`SchedulerConfig`)
+
+`SchedulerConfig` (`@Configuration`, `@EnableScheduling`) enables Spring's task scheduler for `StaleIncidentSweeper`, providing a dual-write backup path so incidents are never stranded in `DETECTED` if the initial Kafka publish fails:
+
+```text
+POST /api/v1/alerts (firing)
+        │
+        ▼
+AlertIngestionService ──▶ PostgreSQL (incident.status = DETECTED)
+        │
+        │ IncidentDetectedDomainEvent (AFTER_COMMIT)
+        ▼
+KafkaEventProducer.publish(attempt = 1)
+        │
+        ├──[Kafka OK]──────────────────────────────▶ Kafka (incident.detected)
+        │                                              ▲         │
+        └──[Kafka Failure]                             │         ▼
+                │                          Republish   │   InvestigationConsumer
+                ▼                         (attempt = 2)│   • Discards if status != DETECTED
+   Incident stays DETECTED in Postgres                 │   • Else: DETECTED ─▶ INVESTIGATING ─▶ DIAGNOSED
+                │                                      │
+                ▼                                      │
+   SchedulerConfig (@EnableScheduling)                 │
+     └─▶ StaleIncidentSweeper.sweep()                  │
+         • Runs every 15s (fixed-delay-ms)             │
+         • Finds DETECTED older than 30s ──────────────┘
 ```
 
 ### Key Engineering Features

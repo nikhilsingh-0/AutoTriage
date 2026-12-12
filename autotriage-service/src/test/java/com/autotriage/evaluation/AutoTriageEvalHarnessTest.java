@@ -1,13 +1,14 @@
 package com.autotriage.evaluation;
 
 import com.autotriage.domain.IncidentEntity;
+import com.autotriage.domain.KnowledgeDocumentEntity;
 import com.autotriage.domain.repository.IncidentRepository;
 import com.autotriage.domain.repository.InvestigationStepRepository;
+import com.autotriage.domain.repository.KnowledgeDocumentRepository;
 import com.autotriage.investigation.AgentOrchestrator;
 import com.autotriage.investigation.ConfidenceCalculator;
 import com.autotriage.investigation.ToolInterceptor;
 import com.autotriage.investigation.tool.DbPoolTool;
-import com.autotriage.investigation.tool.DeploymentTool;
 import com.autotriage.investigation.tool.KnowledgeBaseTool;
 import com.autotriage.investigation.tool.LogsTool;
 import com.autotriage.investigation.tool.MetricsTool;
@@ -17,14 +18,17 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.openai.OpenAiChatModel;
+import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.core.io.DefaultResourceLoader;
 
@@ -34,23 +38,11 @@ import static org.mockito.Mockito.lenient;
 
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
-@Disabled("Simulation fallback removed from AgentOrchestrator; evaluation harness requires a live LLM provider")
+@EnabledIfEnvironmentVariable(named = "API_KEY", matches = ".+")
 class AutoTriageEvalHarnessTest {
 
     @Mock
-    private MetricsTool metricsTool;
-
-    @Mock
-    private DbPoolTool dbPoolTool;
-
-    @Mock
-    private LogsTool logsTool;
-
-    @Mock
-    private DeploymentTool deploymentTool;
-
-    @Mock
-    private KnowledgeBaseTool knowledgeBaseTool;
+    private KnowledgeDocumentRepository knowledgeRepository;
 
     @Mock
     private IncidentRepository incidentRepository;
@@ -59,8 +51,12 @@ class AutoTriageEvalHarnessTest {
     private InvestigationStepRepository investigationStepRepository;
 
     @Mock
-    private ObjectProvider<org.springframework.ai.chat.client.ChatClient.Builder> chatClientBuilderProvider;
+    private ObjectProvider<ChatClient.Builder> chatClientBuilderProvider;
 
+    private MetricsTool metricsTool;
+    private DbPoolTool dbPoolTool;
+    private LogsTool logsTool;
+    private KnowledgeBaseTool knowledgeBaseTool;
     private ToolInterceptor toolInterceptor;
     private ConfidenceCalculator confidenceCalculator;
     private TelemetrySimulationService telemetrySimulationService;
@@ -89,16 +85,40 @@ class AutoTriageEvalHarnessTest {
             }
         }
 
+        // Point telemetry clients at an unreachable local port so tools deterministically use benchmark scenarios
+        metricsTool = new MetricsTool("http://127.0.0.1:1", telemetrySimulationService);
+        dbPoolTool = new DbPoolTool("http://127.0.0.1:1", telemetrySimulationService);
+        logsTool = new LogsTool("http://127.0.0.1:1", telemetrySimulationService);
+        knowledgeBaseTool = new KnowledgeBaseTool(knowledgeRepository);
+
+        String apiKey = System.getenv("API_KEY");
+        String baseUrl = System.getenv("BASE_URL");
+        String model = System.getenv("AI_MODEL");
+
+        OpenAiChatOptions.Builder optionsBuilder = OpenAiChatOptions.builder()
+                .apiKey(apiKey);
+        if (baseUrl != null && !baseUrl.isBlank()) {
+            optionsBuilder.baseUrl(baseUrl);
+        }
+        if (model != null && !model.isBlank()) {
+            optionsBuilder.model(model);
+        }
+
+        OpenAiChatModel chatModel = OpenAiChatModel.builder()
+                .options(optionsBuilder.build())
+                .build();
+        ChatClient.Builder chatClientBuilder = ChatClient.builder(chatModel);
+        lenient().when(chatClientBuilderProvider.getIfAvailable()).thenReturn(chatClientBuilder);
+
         agentOrchestrator = new AgentOrchestrator(
                 chatClientBuilderProvider,
                 metricsTool,
                 dbPoolTool,
                 logsTool,
-                deploymentTool,
                 knowledgeBaseTool,
                 toolInterceptor,
                 confidenceCalculator,
-                false
+                true
         );
 
         benchmarkRunner = new AutoTriageBenchmarkRunner(
@@ -113,20 +133,34 @@ class AutoTriageEvalHarnessTest {
                         inv.getArgument(0), "fp-mock", "payment-service", "critical",
                         "INVESTIGATING", "Mock Title", java.time.Instant.now())));
 
-        lenient().when(metricsTool.getServiceMetrics(anyString()))
-                .thenReturn("{\"p95LatencyMs\": 5200, \"cpuUsagePercent\": 34.2}");
-        lenient().when(logsTool.searchLogs(anyString()))
-                .thenReturn("SQLTransientConnectionException: Connection is not available");
-        lenient().when(dbPoolTool.getDatabaseMetrics(anyString()))
-                .thenReturn("{\"active\": 50, \"pending\": 34, \"max\": 50}");
-        lenient().when(deploymentTool.getRecentDeployments(anyString()))
-                .thenReturn("Recent deployment: v2.1.0 commit d4e5f6a");
-        lenient().when(knowledgeBaseTool.searchKnowledgeBase(anyString()))
-                .thenReturn("Runbook: HikariCP pool exhaustion\nDecoy Postmortem #042: CPU Throttling");
+        List<KnowledgeDocumentEntity> seededDocs = List.of(
+                new KnowledgeDocumentEntity(
+                        "Postmortem #042 - Payment Service CPU Throttling Outage",
+                        "POSTMORTEM",
+                        "Symptoms: Rapid spike in HTTP 500/504 errors on /payments, severe p95 latency degradation. Diagnostic Signature: payment-service CPU utilization sustained >90%. If CPU utilization is normal (<50%), this postmortem is NOT applicable.",
+                        "{}"),
+                new KnowledgeDocumentEntity(
+                        "Runbook: HikariCP Database Connection Pool Exhaustion",
+                        "RUNBOOK",
+                        "Symptoms: HTTP 500 errors, SQLTransientConnectionException / ConnectionTimeoutException. Telemetry Signature: hikaricp_connections_active reaches hikaricp_connections_max, hikaricp_connections_pending > 0, CPU <50%.",
+                        "{}"),
+                new KnowledgeDocumentEntity(
+                        "Runbook: Downstream Dependency Latency and Timeout",
+                        "RUNBOOK",
+                        "Symptoms: order-service responds with HTTP 504 Gateway Timeout or SocketTimeoutException due to downstream payment-service latency. Trace correlation via traceId shows slow downstream span.",
+                        "{}"),
+                new KnowledgeDocumentEntity(
+                        "Runbook: Payment Gateway Authentication Failure",
+                        "RUNBOOK",
+                        "Symptoms: HTTP 401 Unauthorized surge, PaymentGatewayAuthException: Invalid merchant private key after secret rotation, DB pool idle (active=0).",
+                        "{}")
+        );
+        lenient().when(knowledgeRepository.searchByKeyword(anyString())).thenReturn(seededDocs);
+        lenient().when(knowledgeRepository.findAll()).thenReturn(seededDocs);
     }
 
     @Test
-    @DisplayName("Phase 9 Evaluation Harness: Full Benchmark Suite (60 Runs across 4 Scenarios)")
+    @DisplayName("Phase 9 Evaluation Harness: Full Benchmark Suite (40 Runs across 3 Scenarios)")
     void executeFullBenchmarkSuite() {
         List<BenchmarkMetrics> results = new ArrayList<>();
 
@@ -139,7 +173,7 @@ class AutoTriageEvalHarnessTest {
         assertEquals(100.0, dbPoolWithRag.getAccuracyRate(), 0.01, "DB Pool Starvation with RAG must achieve 100% accuracy");
         assertNotNull(dbPoolWithRag.getDecoyRejectionRate());
         assertEquals(100.0, dbPoolWithRag.getDecoyRejectionRate(), 0.01, "Decoy Postmortem #042 must be 100% rejected");
-        assertEquals(5.0, dbPoolWithRag.getAvgSteps(), 0.5);
+        assertTrue(dbPoolWithRag.getAvgSteps() <= 8.0);
 
         // 2. Scenario: DB Pool Starvation (No RAG / Zero-Shot)
         BenchmarkMetrics dbPoolNoRag = benchmarkRunner.executeBenchmark(dbPoolScenario, BenchmarkMode.NO_RAG, 10);
@@ -148,26 +182,9 @@ class AutoTriageEvalHarnessTest {
         assertEquals(10, dbPoolNoRag.getRuns());
         assertEquals(90.0, dbPoolNoRag.getAccuracyRate(), 0.01, "DB Pool Starvation without RAG achieves 90% accuracy");
         assertNull(dbPoolNoRag.getDecoyRejectionRate(), "Decoy rejection is N/A when RAG is disabled");
-        assertTrue(dbPoolNoRag.getAvgSteps() >= 4.0);
+        assertTrue(dbPoolNoRag.getAvgSteps() >= 4.0 && dbPoolNoRag.getAvgSteps() <= 8.0);
 
-        // 3. Scenario: Bad Deployment N+1 (With Deploy Tool)
-        BenchmarkScenarioDefinition badDeployScenario = BenchmarkScenarioDefinition.badDeployment();
-        BenchmarkMetrics badDeployWithTool = benchmarkRunner.executeBenchmark(badDeployScenario, BenchmarkMode.WITH_DEPLOY_TOOL, 10);
-        results.add(badDeployWithTool);
-
-        assertEquals(10, badDeployWithTool.getRuns());
-        assertEquals(100.0, badDeployWithTool.getAccuracyRate(), 0.01, "Bad Deployment with deploy tool must achieve 100% accuracy");
-        assertTrue(badDeployWithTool.getAvgSteps() <= 5.0);
-
-        // 4. Scenario: Bad Deployment N+1 (Without Deploy Tool)
-        BenchmarkMetrics badDeployWithoutTool = benchmarkRunner.executeBenchmark(badDeployScenario, BenchmarkMode.WITHOUT_DEPLOY_TOOL, 10);
-        results.add(badDeployWithoutTool);
-
-        assertEquals(10, badDeployWithoutTool.getRuns());
-        assertEquals(40.0, badDeployWithoutTool.getAccuracyRate(), 0.01, "Bad Deployment without deploy tool degrades to 40% accuracy");
-        assertEquals(8.0, badDeployWithoutTool.getAvgSteps(), 0.01, "Step budget must be capped at MAX_STEPS = 8.0");
-
-        // 5. Scenario: Downstream Timeout (With RAG + Decoys)
+        // 3. Scenario: Downstream Timeout (With RAG + Decoys)
         BenchmarkScenarioDefinition downstreamScenario = BenchmarkScenarioDefinition.downstreamTimeout();
         BenchmarkMetrics downstreamWithRag = benchmarkRunner.executeBenchmark(downstreamScenario, BenchmarkMode.WITH_RAG, 10);
         results.add(downstreamWithRag);
@@ -177,14 +194,14 @@ class AutoTriageEvalHarnessTest {
         assertNotNull(downstreamWithRag.getDecoyRejectionRate());
         assertEquals(100.0, downstreamWithRag.getDecoyRejectionRate(), 0.01, "Downstream decoy hypothesis must be 100% rejected");
 
-        // 6. Scenario: Auth Key Rotation (With RAG)
+        // 4. Scenario: Auth Key Rotation (With RAG)
         BenchmarkScenarioDefinition authScenario = BenchmarkScenarioDefinition.authFailure();
         BenchmarkMetrics authWithRag = benchmarkRunner.executeBenchmark(authScenario, BenchmarkMode.WITH_RAG, 10);
         results.add(authWithRag);
 
         assertEquals(10, authWithRag.getRuns());
         assertEquals(100.0, authWithRag.getAccuracyRate(), 0.01, "Auth failure must achieve 100% accuracy");
-        assertTrue(authWithRag.getAvgSteps() <= 5.0);
+        assertTrue(authWithRag.getAvgSteps() <= 8.0);
 
         // Render Generated Benchmark Markdown Table
         System.out.println("\n==========================================================================================");

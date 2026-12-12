@@ -20,6 +20,7 @@ import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -38,6 +39,7 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @RequestMapping("/api/v1/incidents")
+@Transactional(readOnly = true)
 public class IncidentQueryController {
 
     private static final Logger log = LoggerFactory.getLogger(IncidentQueryController.class);
@@ -64,7 +66,7 @@ public class IncidentQueryController {
             @RequestParam(required = false) String status,
             @RequestParam(required = false) String severity) {
 
-        log.info("event=query_incidents service={} status={} severity={}", service, status, severity);
+        log.debug("event=query_incidents service={} status={} severity={}", service, status, severity);
 
         List<IncidentEntity> entities = incidentRepository.findWithFilters(service, status, severity);
 
@@ -86,7 +88,7 @@ public class IncidentQueryController {
      */
     @GetMapping("/{id}")
     public ResponseEntity<IncidentQueryItem> getIncident(@PathVariable String id) {
-        log.info("event=get_incident incidentId={}", id);
+        log.debug("event=get_incident incidentId={}", id);
 
         IncidentEntity i = incidentRepository.findById(id)
                 .orElseThrow(() -> new IncidentNotFoundException("Incident not found: " + id));
@@ -109,7 +111,7 @@ public class IncidentQueryController {
      */
     @GetMapping("/{id}/timeline")
     public ResponseEntity<TimelineResponse> getIncidentTimeline(@PathVariable String id) {
-        log.info("event=get_timeline incidentId={}", id);
+        log.debug("event=get_timeline incidentId={}", id);
 
         IncidentEntity incident = incidentRepository.findById(id)
                 .orElseThrow(() -> new IncidentNotFoundException("Incident not found: " + id));
@@ -169,7 +171,7 @@ public class IncidentQueryController {
      */
     @GetMapping("/{id}/diagnosis")
     public ResponseEntity<DiagnosisDetailResponse> getDiagnosis(@PathVariable String id) {
-        log.info("event=get_diagnosis incidentId={}", id);
+        log.debug("event=get_diagnosis incidentId={}", id);
 
         Optional<DiagnosisEntity> optDiag = diagnosisRepository.findByIncident_Id(id);
         if (optDiag.isPresent()) {

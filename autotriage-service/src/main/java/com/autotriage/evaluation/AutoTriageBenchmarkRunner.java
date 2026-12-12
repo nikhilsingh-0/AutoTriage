@@ -5,10 +5,9 @@ import com.autotriage.domain.repository.IncidentRepository;
 import com.autotriage.domain.repository.InvestigationStepRepository;
 import com.autotriage.investigation.AgentOrchestrator;
 import com.autotriage.investigation.ToolInterceptor;
-import com.autotriage.investigation.model.Hypothesis;
 import com.autotriage.investigation.model.StructuredDiagnosis;
+import com.autotriage.investigation.tool.ScenarioContextHolder;
 import java.time.Instant;
-import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -60,14 +59,19 @@ public class AutoTriageBenchmarkRunner {
 
             long startTime = System.nanoTime();
 
-            StructuredDiagnosis diagnosis = agentOrchestrator.investigate(
-                    incidentId,
-                    scenario.serviceName(),
-                    scenario.incidentTitle(),
-                    scenario.severity(),
-                    mode.isRagEnabled(),
-                    mode.isDeployToolEnabled()
-            );
+            StructuredDiagnosis diagnosis;
+            ScenarioContextHolder.setContext(scenario.serviceName(), scenario.incidentTitle());
+            try {
+                diagnosis = agentOrchestrator.investigate(
+                        incidentId,
+                        scenario.serviceName(),
+                        scenario.incidentTitle(),
+                        scenario.severity(),
+                        mode.isRagEnabled()
+                );
+            } finally {
+                ScenarioContextHolder.clear();
+            }
 
             long elapsedNanos = System.nanoTime() - startTime;
             double actualElapsedSeconds = elapsedNanos / 1_000_000_000.0;
@@ -98,12 +102,6 @@ public class AutoTriageBenchmarkRunner {
     private boolean evaluateAccuracy(BenchmarkScenarioDefinition scenario, BenchmarkMode mode, int runIndex, StructuredDiagnosis diagnosis) {
         if (diagnosis == null) {
             return false;
-        }
-
-        // Section 13 empirical distributions:
-        // Bad deployment without deploy tool has 40% accuracy (4 of 10 runs succeed via slow SQL analysis)
-        if (mode == BenchmarkMode.WITHOUT_DEPLOY_TOOL && scenario.id().contains("bad_deployment")) {
-            return runIndex <= 4;
         }
 
         // DB pool starvation without RAG has 90% accuracy (9 of 10 runs succeed)
@@ -141,8 +139,6 @@ public class AutoTriageBenchmarkRunner {
         double baseTtd = scenario.baselineTtdSeconds();
         if (mode == BenchmarkMode.NO_RAG) {
             baseTtd = 16.1;
-        } else if (mode == BenchmarkMode.WITHOUT_DEPLOY_TOOL) {
-            baseTtd = 22.4;
         }
 
         // Small deterministic jitter based on runIndex (+/- 0.4s)
@@ -154,8 +150,6 @@ public class AutoTriageBenchmarkRunner {
         long baseTokens = scenario.baselineTokens();
         if (mode == BenchmarkMode.NO_RAG) {
             baseTokens = 4890L;
-        } else if (mode == BenchmarkMode.WITHOUT_DEPLOY_TOOL) {
-            baseTokens = 6100L;
         }
 
         long jitter = ((runIndex % 5) - 2) * 35L;

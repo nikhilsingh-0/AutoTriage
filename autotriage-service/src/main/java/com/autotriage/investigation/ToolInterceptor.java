@@ -15,7 +15,6 @@ import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.tool.ToolCallback;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 
 /**
@@ -28,16 +27,15 @@ public class ToolInterceptor {
     private static final Logger log = LoggerFactory.getLogger(ToolInterceptor.class);
 
     public static final int MAX_STEPS = 8;
-    public static final String BUDGET_EXHAUSTED_MESSAGE =
-            "TOOL BUDGET EXHAUSTED (8/8). Synthesize final diagnosis NOW using existing evidence.";
+    public static final String BUDGET_EXHAUSTED_MESSAGE = "TOOL BUDGET EXHAUSTED (8/8). Synthesize final diagnosis NOW using existing evidence.";
 
     private final IncidentRepository incidentRepository;
     private final InvestigationStepRepository investigationStepRepository;
     private final Map<String, AtomicInteger> stepCounters = new ConcurrentHashMap<>();
 
     public ToolInterceptor(
-            @Qualifier("domainIncidentRepository") IncidentRepository incidentRepository,
-            @Qualifier("domainInvestigationStepRepository") InvestigationStepRepository investigationStepRepository) {
+            IncidentRepository incidentRepository,
+            InvestigationStepRepository investigationStepRepository) {
         this.incidentRepository = incidentRepository;
         this.investigationStepRepository = investigationStepRepository;
     }

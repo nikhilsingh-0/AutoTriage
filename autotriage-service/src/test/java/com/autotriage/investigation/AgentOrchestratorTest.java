@@ -7,7 +7,6 @@ import com.autotriage.investigation.AgentOrchestrator.RawAgentDiagnosis;
 import com.autotriage.investigation.model.Hypothesis;
 import com.autotriage.investigation.model.StructuredDiagnosis;
 import com.autotriage.investigation.tool.DbPoolTool;
-import com.autotriage.investigation.tool.DeploymentTool;
 import com.autotriage.investigation.tool.KnowledgeBaseTool;
 import com.autotriage.investigation.tool.LogsTool;
 import com.autotriage.investigation.tool.MetricsTool;
@@ -43,9 +42,6 @@ class AgentOrchestratorTest {
     private LogsTool logsTool;
 
     @Mock
-    private DeploymentTool deploymentTool;
-
-    @Mock
     private KnowledgeBaseTool knowledgeBaseTool;
 
     @Mock
@@ -71,7 +67,6 @@ class AgentOrchestratorTest {
                 metricsTool,
                 dbPoolTool,
                 logsTool,
-                deploymentTool,
                 knowledgeBaseTool,
                 toolInterceptor,
                 confidenceCalculator,
@@ -94,8 +89,6 @@ class AgentOrchestratorTest {
                 .thenReturn("ConnectionTimeoutException on HikariPool-1");
         lenient().when(logsTool.searchLogsByTraceId(anyString()))
                 .thenReturn("ConnectionTimeoutException on HikariPool-1");
-        lenient().when(deploymentTool.getRecentDeployments("payment-service"))
-                .thenReturn("{\"recentDeployments\": []}");
         lenient().when(knowledgeBaseTool.searchKnowledgeBase(anyString()))
                 .thenReturn("Runbook: HikariCP pool exhaustion\nDecoy Postmortem #042: CPU Throttling");
 
@@ -163,10 +156,10 @@ class AgentOrchestratorTest {
 
         assertTrue(registeredToolNames.contains("searchLogs"), "searchLogs tool must be registered");
         assertTrue(registeredToolNames.contains("searchLogsByTraceId"), "searchLogsByTraceId tool must be registered");
-        assertEquals(6, registeredToolNames.size());
+        assertEquals(5, registeredToolNames.size());
 
-        verify(investigationStepRepository, times(6)).save(any());
-        assertEquals(6, toolInterceptor.getStepCount("AT-orch-001"));
+        verify(investigationStepRepository, times(5)).save(any());
+        assertEquals(5, toolInterceptor.getStepCount("AT-orch-001"));
     }
 
     @Test

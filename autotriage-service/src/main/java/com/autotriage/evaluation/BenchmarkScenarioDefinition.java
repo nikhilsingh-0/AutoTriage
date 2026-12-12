@@ -32,22 +32,6 @@ public record BenchmarkScenarioDefinition(
         );
     }
 
-    public static BenchmarkScenarioDefinition badDeployment() {
-        return new BenchmarkScenarioDefinition(
-                "scenario_bad_deployment",
-                "Bad Deployment (N+1)",
-                "benchmarks/scenarios/scenario_bad_deployment.json",
-                "payment-service",
-                "Payment service high latency degradation following v2.1.0 deployment",
-                "critical",
-                "Bad Deployment Code Regression (v2.1.0) - Unindexed JPA N+1 Query",
-                "v2.1.0",
-                null,
-                2980L,
-                11.2
-        );
-    }
-
     public static BenchmarkScenarioDefinition downstreamTimeout() {
         return new BenchmarkScenarioDefinition(
                 "scenario_downstream_timeout",

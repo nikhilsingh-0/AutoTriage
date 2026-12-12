@@ -3,6 +3,8 @@ package com.autotriage.ingestion;
 import com.autotriage.ingestion.dto.AlertIngestionResult;
 import com.autotriage.ingestion.dto.AlertmanagerWebhookPayload;
 import java.util.List;
+import java.util.Objects;
+import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -35,9 +37,9 @@ public class AlertController {
     @PostMapping
     public ResponseEntity<List<AlertIngestionResult>> receiveAlerts(
             @RequestBody AlertmanagerWebhookPayload payload) {
-        log.info("event=webhook_received status={} alertCount={}",
-                payload.status(),
-                payload.alerts() != null ? payload.alerts().size() : 0);
+        int alertCount = payload.alerts() != null ? payload.alerts().size() : 0;
+        log.info("event=webhook_received status={} alertCount={} receiver={}",
+                payload.status(), alertCount, payload.receiver());
 
         List<AlertIngestionResult> results = alertIngestionService.processWebhook(payload);
 
@@ -47,6 +49,13 @@ public class AlertController {
         HttpStatus httpStatus = "resolved".equalsIgnoreCase(payload.status())
                 ? HttpStatus.OK
                 : HttpStatus.ACCEPTED;
+
+        String actionsSummary = results.stream()
+                .map(r -> r.action() + (r.incidentId() != null ? ":" + r.incidentId() : ""))
+                .filter(Objects::nonNull)
+                .collect(Collectors.joining(","));
+        log.info("event=webhook_processed webhookStatus={} httpStatus={} alertCount={} outcomes=[{}]",
+                payload.status(), httpStatus.value(), alertCount, actionsSummary);
 
         return ResponseEntity.status(httpStatus).body(results);
     }

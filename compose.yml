@@ -32,6 +32,8 @@ services:
     image: apache/kafka:3.7.0
     container_name: autotriage-kafka
     environment:
+      KAFKA_HEAP_OPTS: "-Xms256m -Xmx384m"
+      KAFKA_LOG_CLEANER_DEDUPE_BUFFER_SIZE: "33554432"
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
       KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9091,EXTERNAL://:9094
@@ -49,14 +51,15 @@ services:
       - "9092:9092"
       - "9094:9094"
     healthcheck:
-      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 || exit 1"]
+      test: ["CMD-SHELL", "nc -z localhost 9092 || exit 1"]
       interval: 10s
       timeout: 5s
-      retries: 5
+      retries: 10
+      start_period: 60s
     deploy:
       resources:
         limits:
-          memory: 300M
+          memory: 512M
 
   # ==========================================
   # 3. METRICS OBSERVABILITY (Prometheus)
@@ -112,7 +115,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 150M
+          memory: 384M
 
   promtail:
     image: grafana/promtail:3.0.0
@@ -142,6 +145,7 @@ services:
       - GF_USERS_ALLOW_SIGN_UP=false
     volumes:
       - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
     depends_on:
       - prometheus
       - loki
@@ -161,14 +165,18 @@ services:
         JAR_FILE: autotriage-service/target/autotriage-service-0.0.1-SNAPSHOT.jar
     container_name: autotriage-service
     environment:
-      SPRING_PROFILES_ACTIVE: local
-      AUTOTRIAGE_DATASOURCE_URL: jdbc:postgresql://postgres:5432/autotriage
-      AUTOTRIAGE_DATASOURCE_USERNAME: ${AUTOTRIAGE_POSTGRES_USER:-autotriage}
-      AUTOTRIAGE_DATASOURCE_PASSWORD: ${AUTOTRIAGE_POSTGRES_PASSWORD:-autotriage}
-      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
-      PROMETHEUS_URL: http://prometheus:9090
-      LOKI_URL: http://loki:3100
-      LOG_FILE: /logs/autotriage-service.log
+      - JAVA_TOOL_OPTIONS=-Xms64m -Xmx320m -XX:+UseSerialGC -Dfile.encoding=UTF-8
+      - AUTOTRIAGE_DATASOURCE_URL=jdbc:postgresql://postgres:5432/${AUTOTRIAGE_POSTGRES_DB:-autotriage}
+      - AUTOTRIAGE_POSTGRES_USER=${AUTOTRIAGE_POSTGRES_USER:-autotriage}
+      - AUTOTRIAGE_POSTGRES_PASSWORD=${AUTOTRIAGE_POSTGRES_PASSWORD:-autotriage}
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+      - AUTOTRIAGE_AI_ENABLED=${AUTOTRIAGE_AI_ENABLED:-true}
+      - API_KEY=${API_KEY}
+      - BASE_URL=${BASE_URL}
+      - AI_MODEL=${AI_MODEL}
+      - PROMETHEUS_URL=http://prometheus:9090
+      - LOKI_URL=http://loki:3100
+      - LOG_FILE=/logs/autotriage-service.log
     ports:
       - "8080:8080"
     volumes:
@@ -185,7 +193,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 300M
+          memory: 512M
 
   # ==========================================
   # 8. SIMULATOR MICROSERVICES
@@ -198,7 +206,6 @@ services:
         JAR_FILE: simulator/order-service/target/order-service-0.0.1-SNAPSHOT.jar
     container_name: simulator-order
     environment:
-      SPRING_PROFILES_ACTIVE: local
       SERVER_PORT: 8080
       PAYMENT_BASE_URL: http://payment-service:8080
       LOG_FILE: /logs/order-service.log
@@ -221,7 +228,6 @@ services:
         JAR_FILE: simulator/payment-service/target/payment-service-0.0.1-SNAPSHOT.jar
     container_name: simulator-payment
     environment:
-      SPRING_PROFILES_ACTIVE: local
       SERVER_PORT: 8080
       PAYMENT_DATASOURCE_URL: jdbc:postgresql://postgres:5432/payment
       PAYMENT_DATASOURCE_USERNAME: ${PAYMENT_POSTGRES_USER:-payment}
@@ -242,20 +248,20 @@ services:
   # ==========================================
   # 9. CONTINUOUS TRAFFIC GENERATOR (k6)
   # ==========================================
-  k6:
-    image: grafana/k6:latest
-    container_name: autotriage-k6
-    volumes:
-      - ./scripts/k6-load-test.js:/scripts/k6-load-test.js:ro
-    environment:
-      TARGET_URL: http://order-service:8080
-    command: run /scripts/k6-load-test.js
-    depends_on:
-      - order-service
-    deploy:
-      resources:
-        limits:
-          memory: 100M
+  # k6:
+  #   image: grafana/k6:latest
+  #   container_name: autotriage-k6
+  #   volumes:
+  #     - ./scripts/k6-load-test.js:/scripts/k6-load-test.js:ro
+  #   environment:
+  #     TARGET_URL: http://order-service:8080
+  #   command: run /scripts/k6-load-test.js
+  #   depends_on:
+  #     - order-service
+  #   deploy:
+  #     resources:
+  #       limits:
+  #         memory: 100M
 
 volumes:
   app-logs:

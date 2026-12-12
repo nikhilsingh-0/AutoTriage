@@ -17,6 +17,8 @@ import jakarta.persistence.Table;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -50,17 +52,21 @@ public class DiagnosisEntity {
     @Column(name = "summary", nullable = false, columnDefinition = "TEXT")
     private String summary;
 
-    @Column(name = "hypotheses", nullable = false, columnDefinition = "TEXT")
-    private String hypotheses = "[]";
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "hypotheses", nullable = false, columnDefinition = "jsonb")
+    private List<Hypothesis> hypotheses = new ArrayList<>();
 
-    @Column(name = "supporting_evidence", nullable = false, columnDefinition = "TEXT")
-    private String supportingEvidence = "[]";
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "supporting_evidence", nullable = false, columnDefinition = "jsonb")
+    private List<String> supportingEvidence = new ArrayList<>();
 
-    @Column(name = "contradicting_evidence", nullable = false, columnDefinition = "TEXT")
-    private String contradictingEvidence = "[]";
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "contradicting_evidence", nullable = false, columnDefinition = "jsonb")
+    private List<String> contradictingEvidence = new ArrayList<>();
 
-    @Column(name = "recommended_actions", nullable = false, columnDefinition = "TEXT")
-    private String recommendedActions = "[]";
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "recommended_actions", nullable = false, columnDefinition = "jsonb")
+    private List<String> recommendedActions = new ArrayList<>();
 
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
@@ -82,6 +88,18 @@ public class DiagnosisEntity {
     public void prePersist() {
         if (this.createdAt == null) {
             this.createdAt = Instant.now();
+        }
+        if (this.hypotheses == null) {
+            this.hypotheses = new ArrayList<>();
+        }
+        if (this.supportingEvidence == null) {
+            this.supportingEvidence = new ArrayList<>();
+        }
+        if (this.contradictingEvidence == null) {
+            this.contradictingEvidence = new ArrayList<>();
+        }
+        if (this.recommendedActions == null) {
+            this.recommendedActions = new ArrayList<>();
         }
     }
 
@@ -134,107 +152,123 @@ public class DiagnosisEntity {
     }
 
     public String getHypotheses() {
-        return hypotheses;
+        try {
+            return OBJECT_MAPPER.writeValueAsString(this.hypotheses != null ? this.hypotheses : List.of());
+        } catch (Exception e) {
+            log.error("Failed to serialize hypotheses: {}", e.getMessage());
+            return "[]";
+        }
     }
 
     public void setHypotheses(String hypotheses) {
-        this.hypotheses = hypotheses != null ? hypotheses : "[]";
+        if (hypotheses == null || hypotheses.isBlank()) {
+            this.hypotheses = new ArrayList<>();
+            return;
+        }
+        try {
+            this.hypotheses = OBJECT_MAPPER.readValue(hypotheses, new TypeReference<List<Hypothesis>>() {});
+        } catch (Exception e) {
+            log.error("Failed to deserialize hypotheses: {}", e.getMessage());
+            this.hypotheses = new ArrayList<>();
+        }
     }
 
     public List<Hypothesis> getHypothesesList() {
-        try {
-            return OBJECT_MAPPER.readValue(this.hypotheses, new TypeReference<List<Hypothesis>>() {});
-        } catch (Exception e) {
-            log.error("Failed to deserialize hypotheses: {}", e.getMessage());
-            return new ArrayList<>();
-        }
+        return this.hypotheses != null ? this.hypotheses : new ArrayList<>();
     }
 
     public void setHypothesesList(List<Hypothesis> hypothesesList) {
-        try {
-            this.hypotheses = OBJECT_MAPPER.writeValueAsString(hypothesesList != null ? hypothesesList : List.of());
-        } catch (Exception e) {
-            log.error("Failed to serialize hypotheses: {}", e.getMessage());
-            this.hypotheses = "[]";
-        }
+        this.hypotheses = hypothesesList != null ? new ArrayList<>(hypothesesList) : new ArrayList<>();
     }
 
     public String getSupportingEvidence() {
-        return supportingEvidence;
+        try {
+            return OBJECT_MAPPER.writeValueAsString(this.supportingEvidence != null ? this.supportingEvidence : List.of());
+        } catch (Exception e) {
+            log.error("Failed to serialize supportingEvidence: {}", e.getMessage());
+            return "[]";
+        }
     }
 
     public void setSupportingEvidence(String supportingEvidence) {
-        this.supportingEvidence = supportingEvidence != null ? supportingEvidence : "[]";
+        if (supportingEvidence == null || supportingEvidence.isBlank()) {
+            this.supportingEvidence = new ArrayList<>();
+            return;
+        }
+        try {
+            this.supportingEvidence = OBJECT_MAPPER.readValue(supportingEvidence, new TypeReference<List<String>>() {});
+        } catch (Exception e) {
+            log.error("Failed to deserialize supportingEvidence: {}", e.getMessage());
+            this.supportingEvidence = new ArrayList<>();
+        }
     }
 
     public List<String> getSupportingEvidenceList() {
-        try {
-            return OBJECT_MAPPER.readValue(this.supportingEvidence, new TypeReference<List<String>>() {});
-        } catch (Exception e) {
-            log.error("Failed to deserialize supportingEvidence: {}", e.getMessage());
-            return new ArrayList<>();
-        }
+        return this.supportingEvidence != null ? this.supportingEvidence : new ArrayList<>();
     }
 
     public void setSupportingEvidenceList(List<String> evidence) {
-        try {
-            this.supportingEvidence = OBJECT_MAPPER.writeValueAsString(evidence != null ? evidence : List.of());
-        } catch (Exception e) {
-            log.error("Failed to serialize supportingEvidence: {}", e.getMessage());
-            this.supportingEvidence = "[]";
-        }
+        this.supportingEvidence = evidence != null ? new ArrayList<>(evidence) : new ArrayList<>();
     }
 
     public String getContradictingEvidence() {
-        return contradictingEvidence;
+        try {
+            return OBJECT_MAPPER.writeValueAsString(this.contradictingEvidence != null ? this.contradictingEvidence : List.of());
+        } catch (Exception e) {
+            log.error("Failed to serialize contradictingEvidence: {}", e.getMessage());
+            return "[]";
+        }
     }
 
     public void setContradictingEvidence(String contradictingEvidence) {
-        this.contradictingEvidence = contradictingEvidence != null ? contradictingEvidence : "[]";
+        if (contradictingEvidence == null || contradictingEvidence.isBlank()) {
+            this.contradictingEvidence = new ArrayList<>();
+            return;
+        }
+        try {
+            this.contradictingEvidence = OBJECT_MAPPER.readValue(contradictingEvidence, new TypeReference<List<String>>() {});
+        } catch (Exception e) {
+            log.error("Failed to deserialize contradictingEvidence: {}", e.getMessage());
+            this.contradictingEvidence = new ArrayList<>();
+        }
     }
 
     public List<String> getContradictingEvidenceList() {
-        try {
-            return OBJECT_MAPPER.readValue(this.contradictingEvidence, new TypeReference<List<String>>() {});
-        } catch (Exception e) {
-            log.error("Failed to deserialize contradictingEvidence: {}", e.getMessage());
-            return new ArrayList<>();
-        }
+        return this.contradictingEvidence != null ? this.contradictingEvidence : new ArrayList<>();
     }
 
     public void setContradictingEvidenceList(List<String> evidence) {
-        try {
-            this.contradictingEvidence = OBJECT_MAPPER.writeValueAsString(evidence != null ? evidence : List.of());
-        } catch (Exception e) {
-            log.error("Failed to serialize contradictingEvidence: {}", e.getMessage());
-            this.contradictingEvidence = "[]";
-        }
+        this.contradictingEvidence = evidence != null ? new ArrayList<>(evidence) : new ArrayList<>();
     }
 
     public String getRecommendedActions() {
-        return recommendedActions;
+        try {
+            return OBJECT_MAPPER.writeValueAsString(this.recommendedActions != null ? this.recommendedActions : List.of());
+        } catch (Exception e) {
+            log.error("Failed to serialize recommendedActions: {}", e.getMessage());
+            return "[]";
+        }
     }
 
     public void setRecommendedActions(String recommendedActions) {
-        this.recommendedActions = recommendedActions != null ? recommendedActions : "[]";
+        if (recommendedActions == null || recommendedActions.isBlank()) {
+            this.recommendedActions = new ArrayList<>();
+            return;
+        }
+        try {
+            this.recommendedActions = OBJECT_MAPPER.readValue(recommendedActions, new TypeReference<List<String>>() {});
+        } catch (Exception e) {
+            log.error("Failed to deserialize recommendedActions: {}", e.getMessage());
+            this.recommendedActions = new ArrayList<>();
+        }
     }
 
     public List<String> getRecommendedActionsList() {
-        try {
-            return OBJECT_MAPPER.readValue(this.recommendedActions, new TypeReference<List<String>>() {});
-        } catch (Exception e) {
-            log.error("Failed to deserialize recommendedActions: {}", e.getMessage());
-            return new ArrayList<>();
-        }
+        return this.recommendedActions != null ? this.recommendedActions : new ArrayList<>();
     }
 
     public void setRecommendedActionsList(List<String> actions) {
-        try {
-            this.recommendedActions = OBJECT_MAPPER.writeValueAsString(actions != null ? actions : List.of());
-        } catch (Exception e) {
-            log.error("Failed to serialize recommendedActions: {}", e.getMessage());
-            this.recommendedActions = "[]";
-        }
+        this.recommendedActions = actions != null ? new ArrayList<>(actions) : new ArrayList<>();
     }
 
     public Instant getCreatedAt() {

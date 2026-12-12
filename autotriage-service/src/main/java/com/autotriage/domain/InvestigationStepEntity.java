@@ -11,6 +11,8 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.Table;
 import java.time.Instant;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 @Entity
 @Table(name = "investigation_step")
@@ -30,10 +32,12 @@ public class InvestigationStepEntity {
     @Column(name = "tool_name", nullable = false, length = 64)
     private String toolName;
 
-    @Column(name = "tool_input", nullable = false, columnDefinition = "TEXT")
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "tool_input", nullable = false, columnDefinition = "jsonb")
     private String toolInput;
 
-    @Column(name = "tool_output", nullable = false, columnDefinition = "TEXT")
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "tool_output", nullable = false, columnDefinition = "jsonb")
     private String toolOutput;
 
     @Column(name = "executed_at", nullable = false)

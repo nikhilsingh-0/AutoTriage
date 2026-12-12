@@ -26,8 +26,7 @@ public class KafkaEventProducer {
     private final KafkaTemplate<String, Object> kafkaTemplate;
     private final String topic;
 
-    public KafkaEventProducer(
-            KafkaTemplate<String, Object> kafkaTemplate,
+    public KafkaEventProducer(KafkaTemplate<String, Object> kafkaTemplate,
             @Value("${autotriage.kafka.topic:incident.detected}") String topic) {
         this.kafkaTemplate = kafkaTemplate;
         this.topic = topic;
@@ -55,9 +54,5 @@ public class KafkaEventProducer {
             log.error("event=kafka_publish_failed topic={} incidentId={} error={}. StaleIncidentSweeper will retry.",
                     topic, event.incidentId(), ex.getMessage());
         }
-    }
-
-    public String getTopic() {
-        return topic;
     }
 }

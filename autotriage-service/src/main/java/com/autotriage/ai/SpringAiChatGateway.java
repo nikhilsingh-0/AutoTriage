@@ -1,15 +1,14 @@
 package com.autotriage.ai;
 
+import com.autotriage.exception.ChatUnavailableException;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 @Component
-@ConditionalOnBean(ChatClient.Builder.class)
 @ConditionalOnProperty(prefix = "autotriage.ai", name = "enabled", havingValue = "true", matchIfMissing = true)
 class SpringAiChatGateway implements ChatGateway {
 
@@ -25,13 +24,20 @@ class SpringAiChatGateway implements ChatGateway {
 
     private final ChatClient chatClient;
 
-    public SpringAiChatGateway(ChatClient.Builder builder, ObjectProvider<ChatMemory> chatMemoryProvider) {
-        ChatClient.Builder clientBuilder = builder.defaultSystem(SYSTEM_INSTRUCTION);
-        ChatMemory chatMemory = chatMemoryProvider.getIfAvailable();
-        if (chatMemory != null) {
-            clientBuilder.defaultAdvisors(MessageChatMemoryAdvisor.builder(chatMemory).build());
+    public SpringAiChatGateway(
+            ObjectProvider<ChatClient.Builder> builderProvider,
+            ObjectProvider<ChatMemory> chatMemoryProvider) {
+        ChatClient.Builder builder = builderProvider.getIfAvailable();
+        if (builder != null) {
+            ChatClient.Builder clientBuilder = builder.defaultSystem(SYSTEM_INSTRUCTION);
+            ChatMemory chatMemory = chatMemoryProvider.getIfAvailable();
+            if (chatMemory != null) {
+                clientBuilder.defaultAdvisors(MessageChatMemoryAdvisor.builder(chatMemory).build());
+            }
+            this.chatClient = clientBuilder.build();
+        } else {
+            this.chatClient = null;
         }
-        this.chatClient = clientBuilder.build();
     }
 
     @Override
@@ -41,6 +47,9 @@ class SpringAiChatGateway implements ChatGateway {
 
     @Override
     public String answer(String message, String conversationId) {
+        if (chatClient == null) {
+            throw new ChatUnavailableException("AI chat is not configured for this environment");
+        }
         String targetConversationId = (conversationId != null && !conversationId.isBlank())
                 ? conversationId
                 : DEFAULT_CONVERSATION_ID;

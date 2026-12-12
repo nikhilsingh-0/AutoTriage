@@ -57,9 +57,9 @@ public class StaleIncidentSweeper {
         log.info("event=sweeper_run stranded_count={}", stranded.size());
 
         for (IncidentEntity incident : stranded) {
-            log.warn("event=stranded_incident_detected incidentId={} createdAt={} ageSeconds={}",
-                    incident.getId(), incident.getCreatedAt(),
-                    Duration.between(incident.getCreatedAt(), Instant.now()).toSeconds());
+            log.warn("event=stranded_incident_detected incidentId={} currentStatus={} service={} alertName={} createdAt={} ageSeconds={}",
+                    incident.getId(), incident.getStatus(), incident.getService(), incident.getTitle(),
+                    incident.getCreatedAt(), Duration.between(incident.getCreatedAt(), Instant.now()).toSeconds());
 
             IncidentDetectedEvent event = new IncidentDetectedEvent(
                     incident.getId(),
@@ -71,7 +71,8 @@ public class StaleIncidentSweeper {
             );
 
             kafkaEventProducer.publish(event);
-            log.info("event=stranded_incident_republished incidentId={}", incident.getId());
+            log.info("event=stranded_incident_republished incidentId={} currentStatus={} service={} alertName={}",
+                    incident.getId(), incident.getStatus(), incident.getService(), incident.getTitle());
         }
     }
 }

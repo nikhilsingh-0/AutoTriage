@@ -17,8 +17,4 @@ public record IncidentDetectedEvent(
     public IncidentDetectedEvent(String incidentId, String service, String alertName, String severity, Instant detectedAt) {
         this(incidentId, service, alertName, severity, detectedAt, 1);
     }
-
-    public IncidentDetectedEvent withIncrementedAttempt() {
-        return new IncidentDetectedEvent(incidentId, service, alertName, severity, detectedAt, attempt + 1);
-    }
 }

@@ -75,7 +75,8 @@ public class AlertIngestionService {
         } else if ("resolved".equalsIgnoreCase(status)) {
             return handleResolvedAlert(alert);
         } else {
-            log.warn("event=unknown_alert_status status={} alertName={}", status, alert.alertName());
+            log.warn("event=unknown_alert_status status={} alertName={} service={}",
+                    status, alert.alertName(), alert.service());
             return AlertIngestionResult.ignored("Unknown alert status: " + status);
         }
     }
@@ -89,7 +90,7 @@ public class AlertIngestionService {
     private AlertIngestionResult handleFiringAlert(AlertItem alert) {
         String fingerprint = alert.fingerprint();
         if (fingerprint == null || fingerprint.isBlank()) {
-            log.warn("event=missing_fingerprint alertName={}", alert.alertName());
+            log.warn("event=missing_fingerprint alertName={} service={}", alert.alertName(), alert.service());
             return AlertIngestionResult.ignored("Alert missing fingerprint");
         }
 
@@ -103,8 +104,8 @@ public class AlertIngestionService {
                     "Duplicate alert received for " + alert.alertName()
                             + " while incident is in " + incident.getStatus() + " state");
             incidentRepository.save(incident);
-            log.info("event=alert_deduplicated incidentId={} fingerprint={} alertName={}",
-                    incident.getId(), fingerprint, alert.alertName());
+            log.info("event=alert_deduplicated incidentId={} currentStatus={} service={} alertName={} fingerprint={}",
+                    incident.getId(), incident.getStatus(), incident.getService(), alert.alertName(), fingerprint);
             return AlertIngestionResult.deduplicated(incident.getId());
         }
 
@@ -123,10 +124,10 @@ public class AlertIngestionService {
                 "Alert " + alert.alertName() + " received from Alertmanager: " + alert.summary());
         incidentRepository.save(incident);
 
-        log.info("event=incident_created incidentId={} fingerprint={} service={} alertName={} severity={}",
-                incidentId, fingerprint, alert.service(), alert.alertName(), alert.severity());
+        log.info("event=incident_status_changed incidentId={} previousStatus=NONE currentStatus=DETECTED service={} alertName={} severity={} fingerprint={}",
+                incidentId, alert.service(), alert.alertName(), alert.severity(), fingerprint);
 
-        // Publish application event for downstream processing (Kafka producer in Phase 5)
+        // Publish application event for downstream processing
         eventPublisher.publishEvent(new IncidentDetectedDomainEvent(
                 incidentId, alert.service(), alert.alertName(), alert.severity()));
 
@@ -135,37 +136,41 @@ public class AlertIngestionService {
 
     /**
      * Handles a resolved alert:
-     * - Find incident by fingerprint where status != RESOLVED
-     * - Transition to RESOLVED, set resolvedAt, append RESOLUTION_RECEIVED event
+     * - Find all non-RESOLVED incidents by fingerprint
+     * - Transition each to RESOLVED, set resolvedAt, append RESOLUTION_RECEIVED event
      */
     private AlertIngestionResult handleResolvedAlert(AlertItem alert) {
         String fingerprint = alert.fingerprint();
         if (fingerprint == null || fingerprint.isBlank()) {
-            log.warn("event=missing_fingerprint_on_resolved alertName={}", alert.alertName());
+            log.warn("event=missing_fingerprint_on_resolved alertName={} service={}",
+                    alert.alertName(), alert.service());
             return AlertIngestionResult.ignored("Resolved alert missing fingerprint");
         }
 
-        Optional<IncidentEntity> existing = incidentRepository
-                .findFirstByAlertFingerprintAndStatusNot(fingerprint, "RESOLVED");
+        List<IncidentEntity> existingIncidents = incidentRepository
+                .findAllByAlertFingerprintAndStatusNot(fingerprint, "RESOLVED");
 
-        if (existing.isEmpty()) {
-            log.info("event=resolved_no_active_incident fingerprint={} alertName={}",
-                    fingerprint, alert.alertName());
+        if (existingIncidents.isEmpty()) {
+            log.info("event=resolved_no_active_incident fingerprint={} alertName={} service={}",
+                    fingerprint, alert.alertName(), alert.service());
             return AlertIngestionResult.ignored(
                     "No active incident found for fingerprint: " + fingerprint);
         }
 
-        IncidentEntity incident = existing.get();
-        incident.setStatus("RESOLVED");
-        incident.setResolvedAt(Instant.now());
-        incident.addEvent("RESOLUTION_RECEIVED",
-                "Alert " + alert.alertName() + " resolved by Alertmanager");
-        incidentRepository.save(incident);
+        Instant resolvedAt = Instant.now();
+        for (IncidentEntity incident : existingIncidents) {
+            String previousStatus = incident.getStatus();
+            incident.setStatus("RESOLVED");
+            incident.setResolvedAt(resolvedAt);
+            incident.addEvent("RESOLUTION_RECEIVED",
+                    "Alert " + alert.alertName() + " resolved by Alertmanager");
+            incidentRepository.save(incident);
 
-        log.info("event=incident_resolved incidentId={} fingerprint={} alertName={}",
-                incident.getId(), fingerprint, alert.alertName());
+            log.info("event=incident_status_changed incidentId={} previousStatus={} currentStatus=RESOLVED service={} alertName={} fingerprint={} resolvedAt={}",
+                    incident.getId(), previousStatus, incident.getService(), alert.alertName(), fingerprint, resolvedAt);
+        }
 
-        return AlertIngestionResult.resolved(incident.getId());
+        return AlertIngestionResult.resolved(existingIncidents.get(0).getId());
     }
 
     /**

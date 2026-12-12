@@ -16,7 +16,6 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
@@ -152,8 +151,8 @@ class AlertIngestionServiceTest {
                     "AT-33334444", "fp-002", "order-service", "warning",
                     "DIAGNOSED", "HighLatencyP95", Instant.now().minusSeconds(120));
 
-            when(incidentRepository.findFirstByAlertFingerprintAndStatusNot(eq("fp-002"), eq("RESOLVED")))
-                    .thenReturn(Optional.of(existing));
+            when(incidentRepository.findAllByAlertFingerprintAndStatusNot(eq("fp-002"), eq("RESOLVED")))
+                    .thenReturn(List.of(existing));
 
             AlertmanagerWebhookPayload payload = createPayload(
                     "resolved", "fp-002", "HighLatencyP95", "order-service", "warning");
@@ -174,10 +173,44 @@ class AlertIngestionServiceTest {
         }
 
         @Test
+        @DisplayName("Resolved alert resolves all active duplicate incidents sharing the same fingerprint")
+        void resolvedAlertResolvesAllDuplicateIncidents() {
+            IncidentEntity first = new IncidentEntity(
+                    "AT-33334444", "fp-002", "payment-service", "critical",
+                    "DIAGNOSED", "HighHttpErrorRate", Instant.now().minusSeconds(300));
+            IncidentEntity second = new IncidentEntity(
+                    "AT-55556666", "fp-002", "payment-service", "critical",
+                    "DIAGNOSED", "HighHttpErrorRate", Instant.now().minusSeconds(120));
+
+            when(incidentRepository.findAllByAlertFingerprintAndStatusNot(eq("fp-002"), eq("RESOLVED")))
+                    .thenReturn(List.of(first, second));
+
+            AlertmanagerWebhookPayload payload = createPayload(
+                    "resolved", "fp-002", "HighHttpErrorRate", "payment-service", "critical");
+
+            List<AlertIngestionResult> results = alertIngestionService.processWebhook(payload);
+
+            assertEquals(1, results.size());
+            assertEquals("RESOLVED", results.get(0).action());
+            assertEquals("AT-33334444", results.get(0).incidentId());
+
+            assertEquals("RESOLVED", first.getStatus());
+            assertNotNull(first.getResolvedAt());
+            assertEquals("RESOLUTION_RECEIVED", first.getEvents().get(0).getEventType());
+
+            assertEquals("RESOLVED", second.getStatus());
+            assertNotNull(second.getResolvedAt());
+            assertEquals("RESOLUTION_RECEIVED", second.getEvents().get(0).getEventType());
+
+            verify(incidentRepository).save(first);
+            verify(incidentRepository).save(second);
+        }
+
+        @Test
         @DisplayName("Resolved alert with no active incident returns IGNORED")
         void resolvedAlertNoActiveIncidentIgnored() {
-            when(incidentRepository.findFirstByAlertFingerprintAndStatusNot(eq("fp-003"), eq("RESOLVED")))
-                    .thenReturn(Optional.empty());
+            when(incidentRepository.findAllByAlertFingerprintAndStatusNot(eq("fp-003"), eq("RESOLVED")))
+                    .thenReturn(List.of());
 
             AlertmanagerWebhookPayload payload = createPayload(
                     "resolved", "fp-003", "NonExistent", "auth-service", "warning");

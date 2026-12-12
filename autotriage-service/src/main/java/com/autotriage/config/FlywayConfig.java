@@ -1,5 +1,6 @@
 package com.autotriage.config;
 
+import java.util.TimeZone;
 import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
 import org.slf4j.Logger;
@@ -12,6 +13,12 @@ import org.springframework.context.annotation.Configuration;
 public class FlywayConfig {
 
     private static final Logger log = LoggerFactory.getLogger(FlywayConfig.class);
+
+    static {
+        if ("Asia/Calcutta".equals(TimeZone.getDefault().getID())) {
+            TimeZone.setDefault(TimeZone.getTimeZone("Asia/Kolkata"));
+        }
+    }
 
     @Bean
     public Flyway flyway(DataSource dataSource) {

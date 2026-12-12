@@ -3,10 +3,10 @@ spring:
     name: autotriage-service
   ai:
     openai:
-      base-url: ${NVIDIA_BASE_URL:https://integrate.api.nvidia.com/v1}
-      api-key: ${NVIDIA_API_KEY:}
+      base-url: ${BASE_URL}
+      api-key: ${API_KEY}
       chat:
-        model: ${NVIDIA_MODEL:moonshotai/kimi-k3}
+        model: ${AI_MODEL}
   datasource:
     url: ${AUTOTRIAGE_DATASOURCE_URL:jdbc:postgresql://localhost:5432/autotriage}
     username: ${AUTOTRIAGE_POSTGRES_USER:autotriage}
@@ -49,9 +49,6 @@ management:
   tracing:
     sampling:
       probability: ${TRACING_SAMPLING_PROBABILITY:1.0}
-  otlp:
-    tracing:
-      endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:http://localhost:4318/v1/traces}
 
 logging:
   structured:
