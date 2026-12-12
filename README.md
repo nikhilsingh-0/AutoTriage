@@ -13,7 +13,7 @@ Simulator Services (order-service, payment-service)
         │
         ├── Metrics ──▶ Prometheus ──▶ Alertmanager ──▶ POST /api/v1/alerts
         │                                                       │
-        └── Logs    ──▶ Promtail ──▶ Loki                       ▼
+        └── Logs    ──▶ Promtail ──▶ Loki                      ▼
                                                      AlertIngestionService
                                                      (Fingerprint Dedup + Postgres)
                                                         │               ▲
@@ -63,7 +63,7 @@ KafkaEventProducer.publish(attempt = 1)
                 │                                      │
                 ▼                                      │
    SchedulerConfig (@EnableScheduling)                 │
-     └─▶ StaleIncidentSweeper.sweep()                  │
+     └─▶ StaleIncidentSweeper.sweep()                 │
          • Runs every 15s (fixed-delay-ms)             │
          • Finds DETECTED older than 30s ──────────────┘
 ```
