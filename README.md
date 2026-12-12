@@ -95,7 +95,7 @@ KafkaEventProducer.publish(attempt = 1)
 ### 2. Set AI Configuration and Start the Stack
 
 ```powershell
-$env:BASE_URL="https://integrate.api.nvidia.com/v1"   # or your OpenAI-compatible endpoint
+$env:BASE_URL="your-base-url"   # or your OpenAI-compatible endpoint
 $env:API_KEY="your-api-key"
 $env:AI_MODEL="your-model-name"
 docker compose up --build
