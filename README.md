@@ -2,7 +2,7 @@
 
 AutoTriage is an autonomous SRE incident investigation engine built with **Java 21**, **Spring Boot 4**, **Spring AI 2.0**, **PostgreSQL**, **Kafka**, **Prometheus / Alertmanager**, and **Loki**.
 
-When a production alert fires, AutoTriage ingests the Alertmanager webhook, deduplicates active incidents by alert fingerprint, streams the incident through Kafka, runs a step-bounded AI tool-calling investigation (`MAX_STEPS = 8`) across metrics, logs, deployments, and runbooks, and computes a deterministic confidence score backed by an auditable investigation timeline.
+When a production alert fires, AutoTriage ingests the Alertmanager webhook, deduplicates active incidents by alert fingerprint, streams the incident through Kafka, runs a step-bounded AI tool-calling investigation (`MAX_STEPS = 8`) across metrics, database connection pools, logs, and runbooks, and computes a deterministic confidence score backed by an auditable investigation timeline.
 
 ---
 
@@ -32,7 +32,6 @@ Simulator Services (order-service, payment-service)
                                                      ├─ MetricsTool (Prometheus / simulation)
                                                      ├─ DbPoolTool (HikariCP / simulation)
                                                      ├─ LogsTool (Loki, 1200-char cap)
-                                                     ├─ DeploymentTool (service_deployment DB)
                                                      ├─ KnowledgeBaseTool (runbooks & decoys)
                                                      └─ ConfidenceCalculator (deterministic)
                                                         │
@@ -81,7 +80,7 @@ KafkaEventProducer.publish(attempt = 1)
 
 - **Java 21** (Maven Wrapper `./mvnw` / `.\mvnw.cmd` included)
 - **Docker & Docker Compose**
-- **NVIDIA NIM API key** exported as `NVIDIA_API_KEY` (OpenAI-compatible endpoint)
+- **OpenAI-compatible LLM API** configured via `BASE_URL`, `API_KEY`, and `AI_MODEL`
 
 ---
 
@@ -93,10 +92,12 @@ KafkaEventProducer.publish(attempt = 1)
 .\mvnw.cmd clean package -DskipTests
 ```
 
-### 2. Set API Key and Start the Stack
+### 2. Set AI Configuration and Start the Stack
 
 ```powershell
-$env:NVIDIA_API_KEY="your-nvidia-api-key"
+$env:BASE_URL="https://integrate.api.nvidia.com/v1"   # or your OpenAI-compatible endpoint
+$env:API_KEY="your-api-key"
+$env:AI_MODEL="your-model-name"
 docker compose up --build
 ```
 
@@ -157,7 +158,7 @@ Run the full test suite (requires Docker Desktop running for PostgreSQL Testcont
 .\mvnw.cmd test
 ```
 
-> **Note:** PostgreSQL Testcontainers integration tests (`AlertIngestionIntegrationTest`, `Phase3DatabaseMigrationIntegrationTest`) require a running Docker daemon—`.\mvnw.cmd test` will fail on `AlertIngestionIntegrationTest` if Docker is stopped. To run unit tests without Docker, filter with `-Dtest`, e.g.:
+> **Note:** PostgreSQL Testcontainers integration tests (`AlertIngestionIntegrationTest`) require a running Docker daemon—`.\mvnw.cmd test` will fail on `AlertIngestionIntegrationTest` if Docker is stopped. (`AutoTriageEvalHarnessTest` is skipped automatically unless `API_KEY` is set.) To run unit tests without Docker, filter with `-Dtest`, e.g.:
 >
 > ```powershell
 > .\mvnw.cmd test "-Dtest=AlertIngestionServiceTest,AgentOrchestratorTest" -pl autotriage-service
